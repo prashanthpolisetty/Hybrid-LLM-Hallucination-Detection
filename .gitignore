@@ -1,0 +1,37 @@
+# Environment & secrets (never commit real API keys)
+.env
+.env.local
+.env.*.local
+!.env.template
+
+# Python virtual environments & bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Node / Frontend build artifacts
+node_modules/
+frontend/node_modules/
+frontend/dist/
+.vite/
+
+# Runtime caches, databases & local backups
+data/evidence_cache/
+logs/runtime.db
+*.db
+*.sqlite
+*.sqlite3
+backups/
+models/synthetic_backup/
+data/processed/synthetic_backup/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

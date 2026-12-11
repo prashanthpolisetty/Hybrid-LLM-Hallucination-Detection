@@ -1,0 +1,83 @@
+# ==============================================================
+#  Hybrid LLM Hallucination Detection — System Configuration
+# ==============================================================
+
+# ── LLM Settings ──────────────────────────────────────────────
+llm:
+  phase: 1                              # 1 = Gemini API, 2 = local Ollama model
+  gemini_model: "gemini-2.5-flash-lite"      # Gemini model to use in Phase 1
+  local_model: "qwen2.5:7b"            # Local Ollama chat LLM (user-installed)
+  temperature: 0.0                      # For initial answer generation (deterministic)
+  consistency_temperature: 0.7          # For self-consistency stochastic sampling
+  max_tokens: 512                       # 512 is enough for factual answers
+
+# ── Self-Consistency Settings ──────────────────────────────────
+self_consistency:
+  num_samples: 2                        # Reduced from 3→2 to cut API calls by 33% (free-tier safe)
+  cache_enabled: true                   # Cache consistency results for identical question+claim pairs
+
+# ── Web Retrieval & Domain Whitelist ──────────────────────────
+web_retrieval:
+  search_engine: "duckduckgo"           # Options: duckduckgo | tavily
+  max_results_per_claim: 5             # Max URLs to retrieve per claim
+  max_passages_per_page: 10            # Max text passages to extract per page
+  authoritative_domains:               # ONLY these domains are accepted as evidence
+    - "wikipedia.org"
+    - "britannica.com"
+    - "who.int"
+    - "nasa.gov"
+    - "cdc.gov"
+    - "nih.gov"
+    - "un.org"
+    - "reuters.com"
+    - "apnews.com"
+    - "bbc.com"
+    - "bbc.co.uk"
+    - "nature.com"
+    - "sciencedirect.com"
+    - "pubmed.ncbi.nlm.nih.gov"
+    - "ncbi.nlm.nih.gov"
+    - "loc.gov"
+    - "nationalgeographic.com"
+    - "scientificamerican.com"
+    - "plos.org"
+    - "smithsonianmag.com"
+  domain_suffixes_allowed:             # Accept any domain ending in these TLDs
+    - ".gov"
+    - ".edu"
+    - ".ac.uk"
+
+# ── Evidence Selection & NLI ───────────────────────────────────
+evidence:
+  semantic_ranker_model: "sentence-transformers/all-MiniLM-L6-v2"  # Phase 1 (HuggingFace, downloaded once)
+  local_embedding_model: "nomic-embed-text:latest"                  # Phase 2 (Ollama, user-installed, 274 MB)
+  nli_model: "cross-encoder/nli-deberta-v3-base"
+  top_k_passages: 3                    # Top-k passages to pass to NLI verifier
+
+# ── Feature Engineering Thresholds ────────────────────────────
+features:
+  entailment_threshold: 0.6            # Min P(entailment) to count as "supporting source"
+  contradiction_threshold: 0.5         # Min P(contradiction) to count as "conflicting source"
+
+# ── XGBoost Classifier ────────────────────────────────────────
+detector:
+  model_path: "models/xgboost_detector.joblib"
+  scaler_path: "models/feature_scaler.joblib"
+  baseline_path: "models/baseline_logreg.joblib"
+  hallucination_risk_threshold: 0.5    # Score >= this → HIGH RISK
+
+# ── Storage ───────────────────────────────────────────────────
+storage:
+  db_path: "logs/runtime.db"
+  evidence_cache_dir: "data/evidence_cache"
+
+# ── FastAPI Backend ────────────────────────────────────────────
+backend:
+  host: "0.0.0.0"
+  port: 8000
+  cors_origins:
+    - "http://localhost:5173"           # Vite React dev server
+
+# ── Frontend ──────────────────────────────────────────────────
+frontend:
+  port: 5173
