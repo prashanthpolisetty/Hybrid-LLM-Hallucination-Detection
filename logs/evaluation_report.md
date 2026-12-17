@@ -1,3 +1,5 @@
+> **Withdrawn benchmark.** Target labels were used to generate consistency features. The hybrid and consistency results below are invalid. This historical report does not measure the current pipeline. See README section 4.
+
 # Experimental Evaluation & Ablation Study Report (Authentic Benchmark Data)
 
 **Project:** Hybrid LLM Hallucination Detection & Mitigation  

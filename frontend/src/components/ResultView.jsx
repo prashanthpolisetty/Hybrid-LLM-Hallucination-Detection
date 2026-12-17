@@ -144,10 +144,15 @@ export default function ResultView({ result, onReset }) {
         {isHigh
           ? '⚠️ The response contains statements contradicted or unsupported by verified authoritative evidence.'
           : isUnverified
-          ? '🔍 Authoritative evidence could not be retrieved from whitelisted domains to definitively verify or refute this response.'
+          ? '🔍 One or more claims lack sufficient support or have conflicting signals.'
           : '✅ The response is corroborated by authoritative sources and internal consistency.'}
       </p>
 
+      {result.metrics && (
+        <p style={styles.statusLine}>
+          {(result.metrics.total_ms / 1000).toFixed(1)} s · {result.metrics.llm_attempts} LLM attempts · {result.metrics.unique_urls} unique URLs
+        </p>
+      )}
       <div style={styles.divider} />
 
       {/* HIGH RISK: Show original (contradicted) + corrected */}
@@ -161,9 +166,9 @@ export default function ResultView({ result, onReset }) {
 
           {corrected_answer && (
             <>
-              <p style={styles.sectionLabel}>Evidence-Grounded Correction</p>
+              <p style={styles.sectionLabel}>Correction</p>
               <div style={styles.responseBox('corrected')}>
-                <p style={styles.responseLabel('corrected')}>✓ Grounded Response</p>
+                <p style={styles.responseLabel('corrected')}>{post_verification?.verified ? '✓ Verified correction' : 'Proposed correction · verification incomplete'}</p>
                 <p style={styles.responseText}>{corrected_answer}</p>
                 {post_verification && post_verification.status !== 'not_required' && (
                   <div
@@ -183,7 +188,7 @@ export default function ResultView({ result, onReset }) {
                     <strong>
                       {post_verification.status === 'verified'
                         ? '🛡️ Post-Verification Passed:'
-                        : post_verification.status === 'partially_grounded'
+                        : post_verification.status === 'partially_verified'
                         ? '🛡️ Post-Verification (No Contradictions):'
                         : post_verification.status === 'contradicted'
                         ? '⚠️ Post-Verification Flagged:'

@@ -5,31 +5,24 @@ Dual-stage LLM interface:
   Phase 1 → Google Gemini API via LangChain
   Phase 2 → Local 3B-7B model via Ollama (for hallucination stress-testing)
 
-Includes:
-  - Wall-clock timeouts per request
-  - Graceful quota degradation (429 → exponential back-off → stop early)
-  - Session-level prompt cache (identical prompts reuse the previous response)
-  - Quota-exhausted flag: once 429 is hit, self-consistency samples are capped at 1
+Stochastic calls always bypass the deterministic cache.
 """
 from __future__ import annotations
 import hashlib
 import logging
 import concurrent.futures
-from src.config_loader import cfg, GEMINI_API_KEY
+from src.config_loader import cfg, GEMINI_API_KEY, CPU_CHAT, HOSTED
+
+from collections import OrderedDict
+from contextvars import ContextVar
+from threading import Lock
+from time import monotonic
 
 logger = logging.getLogger(__name__)
-
-# ── Session-level response cache ──────────────────────────────────────────────
-# Maps sha256(prompt) → response string.  Lives for the duration of the process.
-# Prevents re-calling the LLM for identical claim-extraction or answer-generation
-# prompts that appear in the same session (e.g. identical preset examples rerun).
-_response_cache: dict[str, str] = {}
-
-# ── Quota-exhausted guard ──────────────────────────────────────────────────────
-# Set to True the first time a 429 / quota error is received.
-# When True, generate_samples() immediately returns at most 1 sample,
-# skipping further API calls for the rest of this process lifetime.
-_quota_exhausted: bool = False
+_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="generation")
+_metrics = ContextVar("generation_metrics", default=None)
+_response_cache = OrderedDict()
+_lock = Lock()
 
 
 def _resolve_model_identity(phase: int | None = None, model_name: str | None = None) -> tuple[int, str]:
@@ -44,12 +37,8 @@ def _resolve_model_identity(phase: int | None = None, model_name: str | None = N
 
 def _cache_key(prompt: str, phase: int | None = None, model_name: str | None = None) -> str:
     active_phase, resolved_model = _resolve_model_identity(phase=phase, model_name=model_name)
-    raw = f"{active_phase}:{resolved_model}:{prompt}"
+    raw = repr((active_phase, resolved_model, cfg["llm"]["temperature"], cfg["llm"]["max_tokens"], prompt))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def _cached_or_none(prompt: str, phase: int | None = None, model_name: str | None = None) -> str | None:
-    return _response_cache.get(_cache_key(prompt, phase=phase, model_name=model_name))
 
 
 def _build_gemini():
@@ -58,6 +47,7 @@ def _build_gemini():
         model=cfg["llm"]["gemini_model"],
         google_api_key=GEMINI_API_KEY,
         temperature=cfg["llm"]["temperature"],
+        max_retries=0,
         max_output_tokens=cfg["llm"]["max_tokens"],
     )
 
@@ -86,6 +76,9 @@ def get_llm(phase: int | None = None, model_name: str | None = None):
     """
     active_phase = phase or cfg["llm"]["phase"]
     if active_phase == 1:
+        if CPU_CHAT:
+            from src.llm import space_cpu
+            return getattr(space_cpu, "hosted_chat", space_cpu.CPUChat)()
         if not GEMINI_API_KEY:
             raise EnvironmentError(
                 "GEMINI_API_KEY is not set. Add it to your .env file."
@@ -98,14 +91,25 @@ def get_llm(phase: int | None = None, model_name: str | None = None):
 
 
 def _invoke_with_timeout(llm, message, timeout: float = 20.0) -> str:
-    """Executes llm.invoke with a strict wall-clock timeout."""
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(llm.invoke, [message])
-        try:
-            response = future.result(timeout=timeout)
-            return response.content.strip()
-        except concurrent.futures.TimeoutError:
-            raise TimeoutError(f"LLM request timed out after {timeout} seconds.")
+    """Limit caller wait. A running synchronous provider call may finish later."""
+    if CPU_CHAT:
+        timeout = max(timeout, 120)
+    metrics = _metrics.get()
+    if metrics is not None:
+        metrics["llm_attempts"] += 1
+    if getattr(llm, "managed_gpu", False):
+        # Stay on the Gradio request thread so ZeroGPU keeps its request context.
+        return llm.invoke([message]).content.strip()
+    future = _pool.submit(llm.invoke, [message])
+    try:
+        content = future.result(timeout=timeout).content
+    except concurrent.futures.TimeoutError:
+        future.cancel()
+        raise TimeoutError("LLM request timed out") from None
+    if isinstance(content, list):
+        content = "".join(part if isinstance(part, str) else part.get("text", "")
+                          for part in content)
+    return content.strip()
 
 
 def generate(
@@ -115,97 +119,58 @@ def generate(
     timeout: float = 20.0,
     model_name: str | None = None,
 ) -> str:
-    """
-    Generate a single response from the active LLM with:
-      - Session-level cache (same prompt → same response, no API call)
-      - Automatic retry on transient failures
-      - Strict wall-clock timeout
-      - Clear quota error handling with exponential back-off
-      - Optional model_name override for Phase 2 Ollama calls
-    """
-    global _quota_exhausted
     import time
     from langchain_core.messages import HumanMessage
 
-    # ── Cache hit: skip API call entirely ─────────────────────────────────────
-    cached = _cached_or_none(prompt, phase=phase, model_name=model_name)
-    if cached is not None:
-        logger.debug("Cache hit — returning cached LLM response.")
-        return cached
+    cacheable = not HOSTED and (temperature if temperature is not None else cfg["llm"]["temperature"]) == 0
+    key = _cache_key(prompt, phase, model_name)
+    if cacheable:
+        with _lock:
+            entry = _response_cache.get(key)
+            if entry and entry[0] > monotonic():
+                _response_cache.move_to_end(key)
+                return entry[1]
 
     llm = get_llm(phase, model_name=model_name)
     if temperature is not None:
         llm.temperature = temperature
-
     message = HumanMessage(content=prompt)
-
     for attempt in range(2):
         try:
-            result = _invoke_with_timeout(llm, message, timeout=timeout)
-            _response_cache[_cache_key(prompt, phase=phase, model_name=model_name)] = result
+            result = _invoke_with_timeout(llm, message, timeout)
+            if not result:
+                raise ValueError("Empty LLM response")
+            if cacheable:
+                with _lock:
+                    _response_cache[key] = (monotonic() + 3600, result)
+                    if len(_response_cache) > 128:
+                        _response_cache.popitem(last=False)
             return result
-        except Exception as e:
-            err_str = str(e)
-            if "429" in err_str or "quota" in err_str.lower():
-                _quota_exhausted = True
-                logger.warning("Gemini quota hit — setting quota_exhausted flag.")
-                if attempt == 0:
-                    time.sleep(3.0)
-                    continue
-                raise RuntimeError(
-                    "Gemini API rate limit reached (HTTP 429). The free-tier quota was temporarily exceeded. "
-                    "Please wait a few seconds and try again, or switch to Local Ollama (qwen2.5:7b) in the Model selector."
-                ) from e
-            if attempt == 1 or isinstance(e, TimeoutError):
-                raise e
-            time.sleep(1.0)
-    return ""
+        except Exception as exc:
+            if attempt or isinstance(exc, (TimeoutError, ValueError)):
+                raise
+            time.sleep(3 if "429" in str(exc) else 1)
 
 
-def generate_samples(
-    prompt: str,
-    n: int,
-    phase: int | None = None,
-    timeout_per_sample: float = 12.0,
-    model_name: str | None = None,
-) -> list[str]:
-    """
-    Generate N stochastic samples from the same LLM for self-consistency.
-    Uses consistency_temperature for randomness.
-
-    Rate-limit protections:
-      - If _quota_exhausted is True (a 429 was seen earlier), generates at most 1 sample.
-      - Paces requests with 0.6s sleep between calls.
-      - Stops early on quota / timeout errors and returns what was collected.
-      - model_name: Ollama model override for Phase 2 (e.g. "qwen2.5:7b").
-    """
-    global _quota_exhausted
-    import time
+def generate_samples(prompt: str, n: int, phase: int | None = None,
+                     timeout_per_sample: float = 12.0, model_name: str | None = None) -> list[str]:
     from langchain_core.messages import HumanMessage
 
-    effective_n = 1 if _quota_exhausted else n
-
     llm = get_llm(phase, model_name=model_name)
-    temp = cfg["llm"]["consistency_temperature"]
-    llm.temperature = temp
-
+    llm.temperature = cfg["llm"]["consistency_temperature"]
     message = HumanMessage(content=prompt)
+    if n > 1 and llm.temperature > 0 and getattr(llm, "managed_gpu", False) is True:
+        metrics = _metrics.get()
+        if metrics is not None:
+            metrics["llm_attempts"] += 1
+        return [text for text in llm.draw(prompt, n) if text]
     samples = []
-
-    for i in range(effective_n):
+    for _ in range(n):
         try:
-            if i > 0:
-                time.sleep(0.6)
-            sample_text = _invoke_with_timeout(llm, message, timeout=timeout_per_sample)
-            if sample_text:
-                samples.append(sample_text)
-        except Exception as e:
-            err_str = str(e)
-            if "429" in err_str or "quota" in err_str.lower():
-                _quota_exhausted = True
-                logger.warning(f"Self-consistency sample {i+1}/{effective_n} hit quota — stopping early.")
-            else:
-                logger.warning(f"Self-consistency sample {i+1}/{effective_n} failed: {e}")
+            sample = _invoke_with_timeout(llm, message, timeout_per_sample)
+            if sample:
+                samples.append(sample)
+        except Exception as exc:
+            logger.warning("Stopped sampling (%s)", type(exc).__name__)
             break
-
-    return samples if samples else [prompt]
+    return samples

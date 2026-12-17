@@ -12,7 +12,7 @@ Usage:
 from __future__ import annotations
 import logging
 import numpy as np
-from src.config_loader import cfg
+from src.config_loader import cfg, HOSTED
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +34,6 @@ class _OllamaEncoder:
         try:
             import ollama as _ollama  # type: ignore
             self._client = _ollama
-            # Quick connectivity smoke-test
-            _ollama.embeddings(model=self.model_name, prompt="test")
             logger.info(f"OllamaEncoder ready: model={self.model_name}")
         except Exception as e:
             raise RuntimeError(
@@ -57,10 +55,8 @@ class _OllamaEncoder:
         single = isinstance(sentences, str)
         texts = [sentences] if single else list(sentences)
 
-        embeddings = []
-        for text in texts:
-            resp = self._client.embeddings(model=self.model_name, prompt=text)
-            embeddings.append(resp["embedding"])
+        # Ollama's batch endpoint avoids a separate HTTP call per sentence.
+        embeddings = self._client.embed(model=self.model_name, input=texts)["embeddings"]
 
         arr = np.array(embeddings, dtype=np.float32)  # (N, dim)
 
@@ -94,6 +90,6 @@ def get_encoder(phase: int | None = None):
     # Phase 1 — SentenceTransformer singleton
     if _st_encoder is None:
         from sentence_transformers import SentenceTransformer
-        _st_encoder = SentenceTransformer(cfg["evidence"]["semantic_ranker_model"])
+        _st_encoder = SentenceTransformer(cfg["evidence"]["semantic_ranker_model"], device="cpu" if HOSTED else None)
         logger.info(f"SentenceTransformer loaded: {cfg['evidence']['semantic_ranker_model']}")
     return _st_encoder

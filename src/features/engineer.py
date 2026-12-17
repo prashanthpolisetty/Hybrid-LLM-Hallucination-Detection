@@ -76,9 +76,9 @@ def build_feature_vector(
     con_thresh = cfg["features"]["contradiction_threshold"]
 
     # ── Self-Consistency Features (f0, f1, f2) ──────────────────
-    f0 = float(consistency_result.get("consistency_score", 0.0))
-    f1 = float(consistency_result.get("contradiction_freq", 0.0))
-    f2 = float(consistency_result.get("stability", 0.0))
+    f0 = float(consistency_result["consistency_score"]) if consistency_result.get("consistency_score") is not None else np.nan
+    f1 = float(consistency_result["contradiction_freq"]) if consistency_result.get("contradiction_freq") is not None else np.nan
+    f2 = float(consistency_result["stability"]) if consistency_result.get("stability") is not None else np.nan
 
     # ── Retrieval & NLI Features (f3..f8) ───────────────────────
     if not ranked_evidence:

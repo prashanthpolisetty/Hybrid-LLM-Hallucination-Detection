@@ -1,6 +1,8 @@
 # Hybrid LLM Hallucination Detection and Mitigation
 
-An end-to-end research and production system that detects, explains, and mitigates factual hallucinations in Large Language Models (LLMs) using **Dual-Signal Verification**: fusing **internal model uncertainty (Self-Consistency)** with **external evidence grounding (Authoritative Web Retrieval + DeBERTa-v3 Natural Language Inference + XGBoost Classifier)**.
+This research prototype checks generated answers against independent model samples and retrieved passages. It preserves the original answer and tests proposed corrections claim by claim.
+
+> **Evaluation notice.** The original training script used target labels to synthesize consistency features. The previous 97.44% hybrid accuracy estimate is invalid. Legacy model files and reports remain for audit only. The app defaults to evidence and consistency rules until separately trained artifacts exist under `models/measured/`.
 
 ---
 
@@ -15,7 +17,7 @@ This project addresses both vulnerabilities through a hybrid, modular architectu
 1. **Decomposition:** The initial generated answer is parsed into atomic, self-contained, verifiable claims using lightweight, local rule-based syntactic parsing (`spaCy en_core_web_sm`), eliminating external LLM API dependencies for claim extraction.
 2. **Branch A (Internal Uncertainty):** Evaluates self-consistency by generating stochastic multi-samples from the same LLM and measuring semantic agreement and stability.
 3. **Branch B (External Factuality):** Searches whitelisted authoritative sources (`wikipedia.org`, `britannica.com`, `.gov`, `.edu`, etc.), extracts clean textual passages via Trafilatura, ranks them via `all-MiniLM-L6-v2` (or local `nomic-embed-text`), and verifies entailment/contradiction using `cross-encoder/nli-deberta-v3-base`.
-4. **Machine-Learned Hybrid Classifier:** A trained **XGBoost Classifier** (benchmarked against a Logistic Regression baseline) ingests a 9-dimensional heterogeneous feature vector to predict a calibrated **Hallucination Risk Score** per claim.
+4. **Claim assessment.** Missing signals, neutral evidence and conflicting evidence lead to abstention. Explicit contradiction is high risk. When measured XGBoost artifacts are present, a high model score can also block a supported verdict. Scores are uncalibrated.
 5. **Evidence-Grounded Mitigation:** When high risk is detected, the original response is preserved, the contradictory claim is highlighted, and the same LLM is prompted with the verified evidence to generate a corrected, grounded response.
 
 ### 🛠️ Technology Stack
@@ -65,7 +67,7 @@ User Question
                                      (9-Dimensional Feature Vector)
                                                     │
                                                     ▼
-                                        [XGBoost Hybrid Detector]
+                                        [Evidence gates + optional XGBoost]
                                        (Calibrated Hallucination Risk)
                                                     │
                              ┌──────────────────────┼──────────────────────┐
@@ -96,18 +98,27 @@ Each atomic claim $C_i$ is mapped to a 9-dimensional numerical feature vector $\
 
 ---
 
-## 🔬 4. Empirical Evaluation & Ablation Results
+## 4. Performance and evaluation
 
-The classifier was evaluated on authentic benchmark claim-evidence records curated from **HaluEval QA** and **TruthfulQA** using leakage-safe grouped splitting:
+Each uncached question with claims uses one initial generation and two independent samples shared across claims. Correction adds one combined generation when needed. For five claims this changes the expected count from 11 to 3 before correction. Retries and cache hits change actual counts. Embeddings are separate. Offline tests exercise 1, 3, 5, 10 and 20 claims with mocked providers.
 
-| Configuration | Accuracy | Precision | Recall | F1-Score | AUROC | AUPRC |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Branch A (Self-Consistency Only)** | 0.9231 | 0.8857 | 0.9394 | 0.9118 | 0.9845 | 0.9813 |
-| **Branch B (Retrieval + NLI Only)** | 0.8590 | 0.8235 | 0.8485 | 0.8358 | 0.9512 | 0.9476 |
-| **Branch C (Full Hybrid Dual-Signal)** | **0.9744** | **0.9697** | **0.9697** | **0.9697** | **0.9953** | **0.9936** |
-| **Baseline (Logistic Regression - Full)** | 0.9359 | 0.9667 | 0.8788 | 0.9206 | 0.9704 | 0.9780 |
+Search and page downloads run concurrently with sampling. The defaults allow three searches and five page downloads per process. The retrieval deadline limits waiting for evidence. Synchronous network requests already running may finish later. NLI batches preserve claim and source mappings. The API returns timing and generation attempts in `metrics`. Timings overlap. Live latency and accuracy still need benchmarking.
 
-*Full ablation report generated at `logs/evaluation_report.md`.*
+### Rebuild the optional model
+
+Run from the repository root after installing dependencies. The first command exports only questions. The second calls Gemini and may incur charges. Its example budget allows ten two-sample questions per run. Repeat with the same output to resume until all questions are covered. Keep the same model and generation settings throughout.
+
+```bash
+python scripts/train_genuine_models.py --export-questions questions.json
+python scripts/collect_samples.py questions.json samples.json --max-calls 20
+python scripts/train_genuine_models.py --samples samples.json
+```
+
+The samples file maps exact questions to arrays of independently generated answers. The feature builder never uses labels to select scores. The training and test splits group records by question. This evaluates benchmark reference passages, including TruthfulQA reference answers, separately from live web retrieval. Check reference overlap and validate on independent web questions before making deployment claims. New outputs go to the measured subdirectories of models, logs and processed data. Restart the API to load them.
+
+### Tests
+
+Run `python -m unittest discover -s tests -p "test_optimization.py"` for offline regression checks. The full suite (`python -m unittest discover -s tests`) also needs the spaCy English model, MiniLM and DeBERTa weights.
 
 ---
 
@@ -115,7 +126,7 @@ The classifier was evaluated on authentic benchmark claim-evidence records curat
 
 ### Prerequisites
 - Python 3.10+
-- Node.js 18+ and npm
+- Node.js 22.12+ and npm
 - Google Gemini API Key (or local Ollama instance for Phase 2)
 
 ### 1. Environment Setup
@@ -124,6 +135,7 @@ Clone the repository and set up the virtual environment:
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+python -m spacy download en_core_web_sm
 ```
 
 ### 2. Configure API Keys
@@ -138,7 +150,7 @@ LOG_LEVEL=INFO
 ### 3. Install Frontend Dependencies
 ```powershell
 cd frontend
-npm install
+npm ci
 cd ..
 ```
 

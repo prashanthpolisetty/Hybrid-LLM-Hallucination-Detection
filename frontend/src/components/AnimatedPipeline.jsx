@@ -6,9 +6,9 @@ const STAGES = [
   { id: 'llm_generation',   icon: '✍️',  label: 'Generating LLM Response' },
   { id: 'claim_extraction', icon: '📑',  label: 'Extracting Atomic Claims' },
   { id: 'self_consistency', icon: '🔄',  label: 'Self-Consistency Sampling' },
-  { id: 'web_retrieval',    icon: '🌐',  label: 'Web Retrieval (Verified Sources)' },
+  { id: 'web_retrieval',    icon: '🌐',  label: 'Search approved sources' },
   { id: 'nli_verification', icon: '⚖️',  label: 'NLI Evidence Verification' },
-  { id: 'xgboost_scoring',   icon: '📊',  label: 'XGBoost Risk Scoring' },
+  { id: 'xgboost_scoring',   icon: '📊',  label: 'Claim Risk Scoring' },
   { id: 'mitigation',        icon: '🛠️',  label: 'Evidence-Grounded Correction' },
   { id: 'post_verification', icon: '🛡️',  label: 'Post-Correction Verification' },
 ];
@@ -69,13 +69,13 @@ const styles = {
 export default function AnimatedPipeline({ activeStage, completedStages }) {
   const getStatus = (stageId) => {
     if (completedStages.includes(stageId)) return 'done';
-    if (activeStage === stageId) return 'active';
+    if (activeStage.includes(stageId)) return 'active';
     return 'queued';
   };
 
   return (
     <div style={styles.wrapper}>
-      <p style={styles.title}>🔍 Verifying your question...</p>
+      <p style={styles.title}>Checking the model answer</p>
       {STAGES.map((stage) => {
         const status = getStatus(stage.id);
         return (

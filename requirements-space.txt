@@ -1,0 +1,16 @@
+torch>=2.6
+transformers>=5.2,<6
+sentence-transformers>=5.3,<6
+sentencepiece
+protobuf
+spacy>=3.8.5,<3.9
+https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+langchain-core
+ddgs
+trafilatura
+beautifulsoup4
+lxml_html_clean
+python-dotenv
+pyyaml
+joblib
+requests

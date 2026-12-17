@@ -145,7 +145,7 @@ const styles = {
 
 export default function ClaimCard({ claim }) {
   const [expanded, setExpanded] = useState(false);
-  const riskLabel = claim.risk_label || 'LOW';
+  const riskLabel = claim.risk_label || 'UNVERIFIED';
   const isHighRisk = riskLabel === 'HIGH';
   const isUnverified = riskLabel === 'UNVERIFIED';
 
@@ -155,20 +155,15 @@ export default function ClaimCard({ claim }) {
     ? '🔍 Unverified'
     : '✓ Verified';
 
-  const consistencyScore = claim.consistency?.consistency_score ?? 0;
-  const topEvidence = claim.evidence?.[0];
-  const maxEntailment = topEvidence?.entailment_prob ?? 0;
-  const maxContradiction = topEvidence?.contradiction_prob ?? 0;
+  const consistencyScore = claim.consistency?.consistency_score;
+  const maxEntailment = Math.max(0, ...(claim.evidence ?? []).map(ev => ev.entailment_prob));
+  const maxContradiction = Math.max(0, ...(claim.evidence ?? []).map(ev => ev.contradiction_prob));
   const modelDisplay =
     claim.model_used === 'evidence_gated'
       ? 'Evidence-Gated'
       : claim.model_used === 'heuristic'
       ? 'Heuristic'
       : 'XGBoost';
-  const ci = Array.isArray(claim.confidence_interval) && claim.confidence_interval.length === 2
-    ? `${(claim.confidence_interval[0] * 100).toFixed(0)}–${(claim.confidence_interval[1] * 100).toFixed(0)}%`
-    : null;
-
   return (
     <div style={styles.card(riskLabel)}>
       <div style={styles.header} onClick={() => setExpanded(!expanded)}>
@@ -178,7 +173,7 @@ export default function ClaimCard({ claim }) {
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
           <span style={styles.badge(riskLabel)}>
-            {badgeText} ({(claim.risk_score * 100).toFixed(0)}%)
+            {badgeText}
           </span>
           <button style={styles.toggleBtn}>
             {expanded ? '▲ Hide Signals' : '▼ View Signals'}
@@ -196,7 +191,7 @@ export default function ClaimCard({ claim }) {
           <div style={styles.metricGrid}>
             <div style={styles.metricBox}>
               <div style={styles.metricLabel}>Self-Consistency</div>
-              <div style={styles.metricVal}>{(consistencyScore * 100).toFixed(1)}%</div>
+              <div style={styles.metricVal}>{consistencyScore == null ? 'Unavailable' : (consistencyScore * 100).toFixed(1) + '%'}</div>
             </div>
             <div style={styles.metricBox}>
               <div style={styles.metricLabel}>NLI Entailment</div>
@@ -214,20 +209,15 @@ export default function ClaimCard({ claim }) {
               <div style={styles.metricLabel}>Decision Engine</div>
               <div style={styles.metricVal}>{modelDisplay}</div>
             </div>
-            {ci && (
-              <div style={styles.metricBox}>
-                <div style={styles.metricLabel}>Risk CI Band</div>
-                <div style={styles.metricVal}>{ci}</div>
-              </div>
-            )}
           </div>
 
           {claim.evidence && claim.evidence.length > 0 && (
             <div style={styles.evidenceSection}>
-              <div style={styles.evidenceTitle}>Retrieved Authoritative Evidence:</div>
-              {claim.evidence.slice(0, 2).map((ev, idx) => (
+              <div style={styles.evidenceTitle}>Retrieved passages</div>
+              {claim.evidence.map((ev, idx) => (
                 <div key={idx} style={styles.evidenceItem}>
-                  <div>"{ev.passage}"</div>
+                  <strong>{ev.verdict === 'entailment' ? 'Supports' : ev.verdict === 'contradiction' ? 'Contradicts' : 'Neutral'}</strong>
+                  <div>“{ev.passage}”</div>
                   {ev.source_url && (
                     <a
                       href={ev.source_url}
@@ -235,7 +225,7 @@ export default function ClaimCard({ claim }) {
                       rel="noreferrer"
                       style={styles.sourceLink}
                     >
-                      🔗 {ev.source_url}
+                      {ev.source_url.split('/')[2]} ↗
                     </a>
                   )}
                 </div>
