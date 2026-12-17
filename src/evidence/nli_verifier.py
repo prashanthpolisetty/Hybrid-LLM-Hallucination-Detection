@@ -15,8 +15,12 @@ truncation handling, and correct logit softmax normalization.
 """
 from __future__ import annotations
 import logging
-from typing import List, Dict, Any
-from sentence_transformers import CrossEncoder
+from typing import TYPE_CHECKING
+from threading import Lock
+
+if TYPE_CHECKING:
+    from sentence_transformers import CrossEncoder
+
 from src.config_loader import cfg
 
 logger = logging.getLogger(__name__)
@@ -27,10 +31,19 @@ _encoder: CrossEncoder | None = None
 _label_mapping: dict[int, str] = {}
 
 
+_encoder_lock = Lock()
+
+
 def _get_encoder() -> CrossEncoder:
+    with _encoder_lock:
+        return _load_encoder()
+
+
+def _load_encoder() -> CrossEncoder:
     """Lazy loader for the cross-encoder model to prevent startup latency."""
     global _encoder, _label_mapping
     if _encoder is None:
+        from sentence_transformers import CrossEncoder
         logger.info(f"Loading NLI CrossEncoder model: {MODEL_NAME}")
         # max_length=512 ensures long passages are safely truncated without crashing
         _encoder = CrossEncoder(MODEL_NAME, max_length=512)
@@ -103,20 +116,23 @@ def verify_batch(claim: str, passages: list[dict]) -> list[dict]:
     Returns:
         List of passage dicts enriched with NLI probabilities and verdict.
     """
-    if not claim or not claim.strip() or not passages:
-        return []
+    return verify_groups([(claim, passages)])[0]
 
-    valid_passages = [p for p in passages if p.get("passage", "").strip()]
-    if not valid_passages:
-        return []
 
+def verify_groups(groups):
+    """Flatten for one batched prediction, then restore per-claim provenance."""
+    results = [[] for _ in groups]
+    items = [(i, p, (p["passage"].strip(), claim.strip()))
+             for i, (claim, passages) in enumerate(groups) if claim and claim.strip()
+             for p in passages if p.get("passage", "").strip()]
+    if not items:
+        return results
     encoder = _get_encoder()
-    # Batch inputs: [(premise, hypothesis), ...]
-    pairs = [(p["passage"].strip(), claim.strip()) for p in valid_passages]
-    batch_scores = encoder.predict(pairs, apply_softmax=True, batch_size=16)
-
-    results = []
-    for p, scores in zip(valid_passages, batch_scores):
+    pairs = list(dict.fromkeys(pair for _, _, pair in items))
+    predictions = encoder.predict(pairs, apply_softmax=True, batch_size=16)
+    by_pair = dict(zip(pairs, predictions, strict=True))
+    for group_index, p, pair in items:
+        scores = by_pair[pair]
         probs = {}
         for idx, score in enumerate(scores):
             label_name = _label_mapping.get(idx, f"label_{idx}")
@@ -127,7 +143,7 @@ def verify_batch(claim: str, passages: list[dict]) -> list[dict]:
         neutral = probs.get("neutral", 0.0)
         verdict = max(["entailment", "contradiction", "neutral"], key=lambda k: probs.get(k, 0.0))
 
-        results.append({
+        results[group_index].append({
             **p,
             "entailment_prob": entailment,
             "contradiction_prob": contradiction,

@@ -104,7 +104,7 @@ def correct_multiple(
 
     try:
         corrected = generate(prompt, phase=phase, timeout=20.0, model_name=model_name)
-        return corrected if corrected else original_answer
+        return corrected or ""
     except Exception as e:
         logger.warning(f"Mitigation generation failed or timed out: {e}")
         return (
@@ -125,7 +125,7 @@ def verify_correction(
     resolved contradictions without introducing secondary hallucinations.
     """
     from src.claims.extractor import extract_claims
-    from src.evidence.nli_verifier import verify_batch
+    from src.evidence.nli_verifier import verify_groups
     from src.config_loader import cfg
 
     clean_corrected = (corrected_answer or "").strip()
@@ -182,8 +182,8 @@ def verify_correction(
     overall_max_ent = 0.0
     overall_max_con = 0.0
 
-    for claim in corrected_claims:
-        nli_results = verify_batch(claim["text"], unique_passages)
+    batches = verify_groups([(c["text"], unique_passages) for c in corrected_claims])
+    for claim, nli_results in zip(corrected_claims, batches, strict=True):
         max_ent = max((r.get("entailment_prob", 0.0) for r in nli_results), default=0.0)
         max_con = max((r.get("contradiction_prob", 0.0) for r in nli_results), default=0.0)
 
@@ -214,20 +214,13 @@ def verify_correction(
             f"Post-verification flagged {contradicted_count} of {len(corrected_claims)} "
             "corrected claim(s) as still contradicting evidence."
         )
-    elif overall_max_ent >= ent_thresh:
-        status = "verified"
-        verified = True
-        summary = (
-            f"All {len(corrected_claims)} corrected claim(s) passed post-verification "
-            f"with max entailment {overall_max_ent:.1%} and zero contradiction."
-        )
+    elif corrected_claims and supported_count == len(corrected_claims):
+        status, verified = "verified", True
+        summary = f"All {supported_count} corrected claims have supporting evidence."
     else:
-        status = "partially_grounded"
-        verified = True
-        summary = (
-            f"Checked {len(corrected_claims)} corrected claim(s): zero contradictions detected "
-            f"(max entailment {overall_max_ent:.1%})."
-        )
+        status = "partially_verified" if supported_count else "unverified"
+        verified = False
+        summary = f"Evidence supports {supported_count} of {len(corrected_claims)} corrected claims."
 
     return {
         "status": status,

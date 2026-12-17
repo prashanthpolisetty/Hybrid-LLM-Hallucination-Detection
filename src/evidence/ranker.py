@@ -9,7 +9,7 @@ Embedding backend:
   Phase 2 → nomic-embed-text:latest (local Ollama, 274 MB)
 """
 from __future__ import annotations
-from sentence_transformers import util
+from src.consistency.self_consistency import normalized_vectors
 from src.config_loader import cfg
 from src.llm.embedder import get_encoder
 
@@ -19,6 +19,7 @@ def rank_passages(
     passages: list[str],
     top_k: int | None = None,
     phase: int | None = None,
+    claim_vector=None,
 ) -> list[dict]:
     """
     Ranks passages by semantic similarity to the claim using cosine similarity.
@@ -39,9 +40,9 @@ def rank_passages(
         return []
 
     encoder = get_encoder(phase=phase)
-    claim_emb = encoder.encode(claim, convert_to_tensor=True)
-    passage_embs = encoder.encode(passages, convert_to_tensor=True)
-    scores = util.cos_sim(claim_emb, passage_embs)[0].tolist()
+    if claim_vector is None:
+        claim_vector = normalized_vectors(encoder, [claim])[0]
+    scores = (normalized_vectors(encoder, passages) @ claim_vector).tolist()
 
     ranked = sorted(
         [{"passage": p, "similarity": round(s, 4)} for p, s in zip(passages, scores)],

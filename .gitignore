@@ -35,3 +35,10 @@ data/processed/synthetic_backup/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local benchmark data and regenerated artifacts
+/questions.json
+/samples.json*
+/models/measured/
+/data/processed/measured/
+/logs/measured/

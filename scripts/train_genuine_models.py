@@ -40,9 +40,9 @@ from src.features.engineer import FEATURE_NAMES
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
-PROCESSED_DIR = Path("data/processed")
-MODELS_DIR = Path("models")
-LOGS_DIR = Path("logs")
+PROCESSED_DIR = Path("data/processed/measured")
+MODELS_DIR = Path("models/measured")
+LOGS_DIR = Path("logs/measured")
 
 PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
@@ -72,6 +72,14 @@ def calculate_metrics(y_true, y_pred, y_prob) -> dict:
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--samples", type=Path, help="JSON mapping each question to independent answers")
+    parser.add_argument("--export-questions", type=Path, help="Write the selected questions and exit")
+    args = parser.parse_args()
+    if not args.samples and not args.export_questions:
+        parser.error("Provide --samples or --export-questions. Label-derived features are prohibited.")
+
     logger.info("=== Phase 2: Authentic Benchmark Ingestion & Processing ===")
 
     # 1. Ingest Authentic Benchmark Records
@@ -99,12 +107,18 @@ def main():
     train_records, test_records = leakage_safe_split(balanced_records, test_size=0.20, random_state=42)
     logger.info(f"Train set: {len(train_records)} records | Test set: {len(test_records)} records")
 
+    if args.export_questions:
+        questions = sorted({record["question"] for record in balanced_records})
+        args.export_questions.write_text(json.dumps(questions, indent=2), encoding="utf-8")
+        return
+    samples = json.loads(args.samples.read_text(encoding="utf-8"))
+
     # 3. Extract Real Features via MiniLM and DeBERTa-v3
     logger.info("Extracting features for Training Set...")
-    df_train = build_dataset_features(train_records, desc="Train Set Extraction")
+    df_train = build_dataset_features(train_records, samples_by_question=samples, desc="Train Set Extraction")
 
     logger.info("Extracting features for Test Set...")
-    df_test = build_dataset_features(test_records, desc="Test Set Extraction")
+    df_test = build_dataset_features(test_records, samples_by_question=samples, desc="Test Set Extraction")
 
     # Save processed CSVs
     df_train.to_csv(PROCESSED_DIR / "train_features.csv", index=False)
@@ -191,7 +205,7 @@ def main():
 **Project:** Hybrid LLM Hallucination Detection & Mitigation  
 **Dataset Sources:** HaluEval QA Benchmark + TruthfulQA  
 **Dataset Size:** {len(balanced_records)} verified examples ({len(train_records)} Train, {len(test_records)} Test)  
-**Splitting Strategy:** Leakage-Safe Grouped Split (Zero context/question leakage)  
+**Splitting Strategy:** Grouped by question. Reference evidence supplied by each benchmark.
 
 ## 1. Comparative Performance & Ablation Matrix
 
@@ -202,13 +216,7 @@ def main():
 | **Branch C (Full Hybrid Dual-Signal)** | **{metrics['Branch C (Full Hybrid Dual-Signal)']['accuracy']:.4f}** | **{metrics['Branch C (Full Hybrid Dual-Signal)']['precision']:.4f}** | **{metrics['Branch C (Full Hybrid Dual-Signal)']['recall']:.4f}** | **{metrics['Branch C (Full Hybrid Dual-Signal)']['f1_score']:.4f}** | **{metrics['Branch C (Full Hybrid Dual-Signal)']['auroc']:.4f}** | **{metrics['Branch C (Full Hybrid Dual-Signal)']['auprc']:.4f}** |
 | **Baseline (Logistic Regression - Full)** | {metrics['Baseline (Logistic Regression - Full)']['accuracy']:.4f} | {metrics['Baseline (Logistic Regression - Full)']['precision']:.4f} | {metrics['Baseline (Logistic Regression - Full)']['recall']:.4f} | {metrics['Baseline (Logistic Regression - Full)']['f1_score']:.4f} | {metrics['Baseline (Logistic Regression - Full)']['auroc']:.4f} | {metrics['Baseline (Logistic Regression - Full)']['auprc']:.4f} |
 
-## 2. Key Empirical Findings
-
-- **Hybrid Model Superiority:** Branch C (Full Hybrid Dual-Signal XGBoost) delivers superior performance over individual components by arbitrating between internal stochastic uncertainty and external evidence contradiction.
-- **Resolution of Consistent Hallucinations:** When an LLM produces a confidently hallucinated claim with high self-consistency, Branch A fails, but the Retrieval + DeBERTa NLI cross-encoder catches the factual contradiction.
-- **Non-Linear Decision Boundary:** Unlike synthetic datasets where linear regression scored an unrealistic 100%, real benchmark data demonstrates that the non-linear XGBoost detector reliably outperforms linear Logistic Regression.
-
-## 3. Confusion Matrix (Full Hybrid Model)
+## 2. Confusion Matrix (Full Hybrid Model)
 - **True Negatives (Factual Supported):** {metrics['Branch C (Full Hybrid Dual-Signal)']['confusion_matrix']['true_negative']}
 - **False Positives:** {metrics['Branch C (Full Hybrid Dual-Signal)']['confusion_matrix']['false_positive']}
 - **False Negatives:** {metrics['Branch C (Full Hybrid Dual-Signal)']['confusion_matrix']['false_negative']}

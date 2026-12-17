@@ -101,7 +101,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         mock_save_e,
     ):
         mock_gen.return_value = "Albert Einstein won the Nobel Prize in 1921 for General Relativity."
-        mock_cons.return_value = {"consistency_score": 0.30, "contradiction_freq": 0.70, "stability": 0.40, "samples": []}
+        mock_cons.side_effect = lambda question, texts, **kw: ([{"consistency_score": 0.30, "contradiction_freq": 0.70, "stability": 0.40, "samples": []}] * len(texts), None)
         mock_search.return_value = [{"url": "https://en.wikipedia.org/wiki/Albert_Einstein", "title": "Albert Einstein"}]
         mock_scrape.return_value = [
             "Albert Einstein received the 1921 Nobel Prize in Physics for his discovery of the law of the photoelectric effect, not for relativity."
@@ -121,9 +121,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertEqual(payload["post_verification"]["status"], "verified")
 
         claim = payload["claim_results"][0]
-        self.assertIn("confidence", claim)
-        self.assertIn("confidence_interval", claim)
-        self.assertEqual(len(claim["confidence_interval"]), 2)
+        self.assertNotIn("confidence_interval", claim)
 
         # Verify model_name was propagated to consistency, correction, and storage
         _, cons_kwargs = mock_cons.call_args
@@ -149,7 +147,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         mock_save_e,
     ):
         mock_gen.return_value = "Xyzzyx was founded in 2024 on Planet Q."
-        mock_cons.return_value = {"consistency_score": 0.90, "contradiction_freq": 0.0, "stability": 0.95, "samples": []}
+        mock_cons.side_effect = lambda question, texts, **kw: ([{"consistency_score": 0.90, "contradiction_freq": 0.0, "stability": 0.95, "samples": []}] * len(texts), None)
         mock_search.return_value = []
 
         events = list(run_pipeline("When was Xyzzyx founded?", phase=1))

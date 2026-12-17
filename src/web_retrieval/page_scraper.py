@@ -9,9 +9,7 @@ from __future__ import annotations
 import json
 import hashlib
 from pathlib import Path
-import trafilatura
-import requests
-from bs4 import BeautifulSoup
+from tempfile import NamedTemporaryFile
 from src.config_loader import cfg
 
 CACHE_DIR = Path(cfg["storage"]["evidence_cache_dir"])
@@ -51,35 +49,9 @@ def _load_cache(url: str, ttl_days: int = 7) -> list[str] | None:
 
 
 def _save_cache(url: str, passages: list[str]):
-    with open(_cache_path(url), "w", encoding="utf-8") as f:
+    with NamedTemporaryFile(mode="w", dir=CACHE_DIR, encoding="utf-8", delete=False) as f:
         json.dump(passages, f, ensure_ascii=False)
-
-
-def _extract_with_trafilatura(url: str) -> str:
-    try:
-        downloaded = trafilatura.fetch_url(url)
-        text = trafilatura.extract(
-            downloaded,
-            include_comments=False,
-            include_tables=True,
-            no_fallback=False,
-        )
-        return text or ""
-    except Exception:
-        return ""
-
-
-def _extract_with_bs4(url: str) -> str:
-    try:
-        resp = requests.get(url, headers=HEADERS, timeout=10)
-        resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "lxml")
-        # Remove scripts, styles, nav, footer
-        for tag in soup(["script", "style", "nav", "footer", "header"]):
-            tag.decompose()
-        return soup.get_text(separator=" ", strip=True)
-    except Exception:
-        return ""
+    Path(f.name).replace(_cache_path(url))
 
 
 def _split_passages(text: str, max_passages: int) -> list[str]:
@@ -98,7 +70,7 @@ def _split_passages(text: str, max_passages: int) -> list[str]:
 def scrape(url: str) -> list[str]:
     """
     Fetch and parse a web page into a list of clean text passages.
-    Uses cache to avoid re-fetching. Returns [] on failure.
+    Uses cache to avoid re-fetching. Network errors are handled per URL by the pipeline.
     """
     # Check cache first
     cached = _load_cache(url)
@@ -107,14 +79,37 @@ def scrape(url: str) -> list[str]:
 
     max_passages = cfg["web_retrieval"]["max_passages_per_page"]
 
-    # Try Trafilatura first, then BS4 fallback
-    text = _extract_with_trafilatura(url)
+    import requests
+    import trafilatura
+    from bs4 import BeautifulSoup
+    from src.config_loader import is_authoritative
+
+    if not is_authoritative(url):
+        return []
+    with requests.get(url, headers=HEADERS, timeout=(3, 6), stream=True,
+                      allow_redirects=False) as response:
+        response.raise_for_status()
+        if response.status_code != 200:
+            return []
+        html = bytearray()
+        for chunk in response.iter_content(65536):
+            html.extend(chunk)
+            if len(html) > 5_000_000:
+                return []
+    try:
+        text = trafilatura.extract(bytes(html), include_comments=False, include_tables=True) or ""
+    except Exception:
+        text = ""
     if len(text) < 100:
-        text = _extract_with_bs4(url)
+        soup = BeautifulSoup(bytes(html), "lxml")
+        for tag in soup(["script", "style", "nav", "footer", "header"]):
+            tag.decompose()
+        text = soup.get_text(separator=" ", strip=True)
 
     if not text or len(text) < 50:
         return []
 
     passages = _split_passages(text, max_passages)
-    _save_cache(url, passages)
+    if passages:
+        _save_cache(url, passages)
     return passages

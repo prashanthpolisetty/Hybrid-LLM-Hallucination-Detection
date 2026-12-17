@@ -34,8 +34,6 @@ class _OllamaEncoder:
         try:
             import ollama as _ollama  # type: ignore
             self._client = _ollama
-            # Quick connectivity smoke-test
-            _ollama.embeddings(model=self.model_name, prompt="test")
             logger.info(f"OllamaEncoder ready: model={self.model_name}")
         except Exception as e:
             raise RuntimeError(
@@ -57,10 +55,8 @@ class _OllamaEncoder:
         single = isinstance(sentences, str)
         texts = [sentences] if single else list(sentences)
 
-        embeddings = []
-        for text in texts:
-            resp = self._client.embeddings(model=self.model_name, prompt=text)
-            embeddings.append(resp["embedding"])
+        # Ollama's batch endpoint avoids a separate HTTP call per sentence.
+        embeddings = self._client.embed(model=self.model_name, input=texts)["embeddings"]
 
         arr = np.array(embeddings, dtype=np.float32)  # (N, dim)
 

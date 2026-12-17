@@ -8,14 +8,17 @@ Integrates retrieval status tracking and predicate-preserving claim extraction.
 """
 from __future__ import annotations
 import logging
+from concurrent.futures import ThreadPoolExecutor, wait
+from time import perf_counter
+from urllib.parse import urldefrag
 from typing import Generator
-from src.llm.client import generate
+from src.llm.client import generate, _metrics
 from src.claims.extractor import extract_claims
 from src.consistency.self_consistency import evaluate_claim_consistency
 from src.web_retrieval.search_client import search
 from src.web_retrieval.page_scraper import scrape
 from src.evidence.ranker import rank_passages
-from src.evidence.nli_verifier import verify_batch
+from src.evidence.nli_verifier import verify_groups
 from src.features.engineer import build_feature_vector, determine_retrieval_status
 from src.detector.predictor import predict
 from src.mitigation.corrector import correct_multiple, verify_correction
@@ -31,7 +34,59 @@ Question: {question}
 Answer:"""
 
 
-def run_pipeline(question: str, phase: int | None = None, model_name: str | None = None) -> Generator[dict, None, None]:
+_coordinator = ThreadPoolExecutor(max_workers=4, thread_name_prefix="retrieval")
+_searches = ThreadPoolExecutor(max_workers=3, thread_name_prefix="search")
+_pages = ThreadPoolExecutor(max_workers=5, thread_name_prefix="page")
+
+
+def _retrieve(text):
+    return list(dict.fromkeys(urldefrag(r["url"]).url for r in search(text)))
+
+
+def _retrieve_all(texts, deadline):
+    start = perf_counter()
+    if start >= deadline:
+        return {}, set(texts), {}, set(), 0
+    searches = {text: _searches.submit(_retrieve, text) for text in dict.fromkeys(texts)}
+    sources, errors = _collect(searches, deadline)
+    urls = dict.fromkeys(url for group in sources.values() for url in group)
+    pages, failed = _collect({url: _pages.submit(scrape, url) for url in urls}, deadline)
+    return sources, errors, pages, failed, round((perf_counter() - start) * 1000, 1)
+
+
+def _collect(futures, deadline):
+    if not futures:
+        return {}, set()
+    done, pending = wait(futures.values(), timeout=max(0, deadline - perf_counter()))
+    for future in pending:
+        future.cancel()
+    values = {key: future.result() for key, future in futures.items()
+              if future in done and not future.cancelled() and future.exception() is None}
+    return values, set(futures) - values.keys()
+
+
+def run_pipeline(question, phase=None, model_name=None):
+    # Reset context before each yield so interleaved generators stay isolated.
+    metrics = {"llm_attempts": 0}
+    start = perf_counter()
+    stream = _run(question, phase, model_name, metrics)
+    while True:
+        token = _metrics.set(metrics)
+        try:
+            event = next(stream, None)
+        finally:
+            _metrics.reset(token)
+        if event is None:
+            return
+        elapsed = round((perf_counter() - start) * 1000, 1)
+        if event["stage"] == "llm_generation" and event["status"] == "done":
+            metrics["original_answer_ms"] = elapsed
+        if event["stage"] == "complete":
+            event["data"]["metrics"] = dict(metrics, total_ms=elapsed)
+        yield event
+
+
+def _run(question: str, phase: int | None = None, model_name: str | None = None, metrics=None) -> Generator[dict, None, None]:
     """
     Full pipeline generator — yields stage events for SSE streaming.
     Each event is a dict: {stage, status, data}
@@ -57,67 +112,52 @@ def run_pipeline(question: str, phase: int | None = None, model_name: str | None
     claims = extract_claims(original_answer, question=clean_question, phase=phase, model_name=model_name)
     yield {"stage": "claim_extraction", "status": "done", "data": {"claims": claims}}
 
-    # ── Process each claim through the verification pipeline ──
     claim_results = []
+    texts = [c["text"] for c in claims]
+    start = perf_counter()
+    deadline = start + cfg["web_retrieval"].get("deadline_seconds", 15)
+    retrieval = _coordinator.submit(_retrieve_all, texts, deadline)
+    for c in claims:
+        yield {"stage": "self_consistency", "status": "start", "data": {"claim_id": c["id"]}}
+    scores, vectors = evaluate_claim_consistency(
+        clean_question, texts, phase=phase, model_name=model_name)
+    metrics["consistency_ms"] = round((perf_counter() - start) * 1000, 1)
+    for c in claims:
+        yield {"stage": "self_consistency", "status": "done", "data": {"claim_id": c["id"]}}
+        yield {"stage": "web_retrieval", "status": "start", "data": {"claim_id": c["id"]}}
 
-    for claim in claims:
-        claim_id = claim["id"]
-        claim_text = claim["text"]
+    sources, search_errors, pages, failed, retrieval_ms = retrieval.result()
+    metrics.update(unique_urls=len(pages) + len(failed), failed_urls=len(failed),
+                   searches=len(set(texts)), retrieval_ms=retrieval_ms)
 
-        # ── Stage 3: Self-Consistency ──────────────────────────
-        yield {"stage": "self_consistency", "status": "start", "data": {"claim_id": claim_id}}
-        n_samples = cfg["self_consistency"]["num_samples"]
-        consistency = evaluate_claim_consistency(
-            clean_question,
-            claim_text,
-            n_samples,
-            phase,
-            model_name=model_name,
-        )
-        yield {"stage": "self_consistency", "status": "done", "data": {"claim_id": claim_id}}
-
-        # ── Stage 4: Web Retrieval ─────────────────────────────
-        yield {"stage": "web_retrieval", "status": "start", "data": {"claim_id": claim_id}}
-        retrieval_error = None
-        search_results = []
-        all_passages = []
+    groups, statuses = [], []
+    for i, claim in enumerate(claims):
+        text = claim["text"]
+        links = sources.get(text, [])
         source_map = {}
-
-        try:
-            search_results = search(claim_text)
-            for result in search_results:
-                passages = scrape(result["url"])
-                for p in passages:
-                    source_map[p] = result["url"]
-                all_passages.extend(passages)
-        except Exception as e:
-            logger.warning(f"Web retrieval exception for claim {claim_id}: {e}")
-            retrieval_error = str(e)
-
-        retrieval_status = determine_retrieval_status(all_passages, retrieval_error=retrieval_error)
-
+        for url in links:
+            for passage in pages.get(url, []):
+                source_map.setdefault(passage, url)
+        error = text in search_errors or (not source_map and bool(failed.intersection(links)))
+        status = determine_retrieval_status(list(source_map), "retrieval_failed" if error else None)
+        statuses.append(status)
         yield {"stage": "web_retrieval", "status": "done", "data": {
-            "claim_id": claim_id,
-            "sources_found": len(search_results),
-            "passages_extracted": len(all_passages),
-            "retrieval_status": retrieval_status,
-        }}
+            "claim_id": claim["id"], "sources_found": len(links),
+            "passages_extracted": len(source_map), "retrieval_status": status}}
+        yield {"stage": "nli_verification", "status": "start", "data": {"claim_id": claim["id"]}}
+        ranked = rank_passages(text, list(source_map), phase=phase,
+                               claim_vector=None if vectors is None else vectors[i])
+        groups.append((text, [dict(p, source_url=source_map[p["passage"]]) for p in ranked]))
 
-        # ── Stage 5: Evidence Selection & NLI Verification ────
-        yield {"stage": "nli_verification", "status": "start", "data": {"claim_id": claim_id}}
-        verified_evidence = []
-        if all_passages:
-            ranked = rank_passages(claim_text, all_passages, phase=phase)
-            verified_evidence = verify_batch(claim_text, ranked)
-            # Attach source URLs to each evidence item
-            for ev in verified_evidence:
-                ev["source_url"] = source_map.get(ev.get("passage", ""), "unknown")
-
+    start = perf_counter()
+    batches = verify_groups(groups)
+    metrics["nli_ms"] = round((perf_counter() - start) * 1000, 1)
+    for claim, consistency, retrieval_status, verified_evidence in zip(
+            claims, scores, statuses, batches, strict=True):
+        claim_id, claim_text = claim["id"], claim["text"]
         yield {"stage": "nli_verification", "status": "done", "data": {"claim_id": claim_id}}
-
-        # ── Stage 6: Feature Engineering & ML Scoring ─────────
         yield {"stage": "xgboost_scoring", "status": "start", "data": {"claim_id": claim_id}}
-        features = build_feature_vector(consistency, verified_evidence, retrieval_error=retrieval_error)
+        features = build_feature_vector(consistency, verified_evidence)
         prediction = predict(features, retrieval_status=retrieval_status)
 
         yield {"stage": "xgboost_scoring", "status": "done", "data": {
@@ -127,8 +167,6 @@ def run_pipeline(question: str, phase: int | None = None, model_name: str | None
             "verification_category": prediction["verification_category"],
             "model_used": prediction["model_used"],
             "explanation": prediction["explanation"],
-            "confidence": prediction.get("confidence", 0.0),
-            "confidence_interval": prediction.get("confidence_interval", [0.0, 1.0]),
         }}
 
         claim_results.append({
@@ -139,8 +177,6 @@ def run_pipeline(question: str, phase: int | None = None, model_name: str | None
             "verification_category": prediction["verification_category"],
             "model_used": prediction["model_used"],
             "explanation": prediction["explanation"],
-            "confidence": prediction.get("confidence", 0.0),
-            "confidence_interval": prediction.get("confidence_interval", [0.0, 1.0]),
             "consistency": consistency,
             "evidence": verified_evidence,
             "retrieval_status": retrieval_status,
@@ -153,7 +189,7 @@ def run_pipeline(question: str, phase: int | None = None, model_name: str | None
 
     if high_risk_claims:
         overall_risk = "HIGH"
-    elif unverified_claims:
+    elif unverified_claims or not claim_results:
         overall_risk = "UNVERIFIED"
     else:
         overall_risk = "LOW"
@@ -168,6 +204,8 @@ def run_pipeline(question: str, phase: int | None = None, model_name: str | None
             model_name=model_name,
         )
 
+    if final_corrected and final_corrected.startswith(("Correction unavailable:", "Correction could not be generated")):
+        final_corrected = None
     yield {"stage": "mitigation", "status": "done", "data": {
         "flagged_claims_count": len(high_risk_claims),
         "unverified_claims_count": len(unverified_claims),
@@ -189,7 +227,7 @@ def run_pipeline(question: str, phase: int | None = None, model_name: str | None
         )
     else:
         post_verification = {
-            "status": "not_required",
+            "status": "failed" if high_risk_claims else "not_required",
             "verified": overall_risk == "LOW",
             "claims_checked": 0,
             "supported_claims": 0,
@@ -197,7 +235,7 @@ def run_pipeline(question: str, phase: int | None = None, model_name: str | None
             "max_entailment_prob": 0.0,
             "max_contradiction_prob": 0.0,
             "claim_checks": [],
-            "summary": "No mitigation required; original response verified directly.",
+            "summary": "No correction available." if high_risk_claims else "No correction requested.",
         }
 
     yield {"stage": "post_verification", "status": "done", "data": {
@@ -212,7 +250,7 @@ def run_pipeline(question: str, phase: int | None = None, model_name: str | None
         top_ev = claim_results[0].get("evidence", [])
         supporting_evidence = [
             {"passage": e["passage"], "source_url": e.get("source_url", "")}
-            for e in top_ev[:2] if e.get("passage")
+            for e in top_ev if e.get("passage") and e.get("entailment_prob", 0) >= cfg["features"]["entailment_threshold"]
         ]
 
     # ── Persist Run Data to SQLite Database ───────────────────

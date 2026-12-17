@@ -8,7 +8,6 @@ ALL results are filtered — only verified authoritative domains pass through.
 """
 from __future__ import annotations
 import logging
-import requests
 from urllib.parse import urlparse
 from src.config_loader import cfg, TAVILY_API_KEY, is_authoritative
 
@@ -19,7 +18,7 @@ def _search_duckduckgo(query: str, max_results: int) -> list[dict]:
     try:
         from duckduckgo_search import DDGS
         raw_results = []
-        with DDGS() as ddgs:
+        with DDGS(timeout=6) as ddgs:
             for r in ddgs.text(query, max_results=max_results * 3):
                 raw_results.append({
                     "url": r.get("href", ""),
@@ -28,7 +27,7 @@ def _search_duckduckgo(query: str, max_results: int) -> list[dict]:
                 })
         return raw_results
     except Exception as e:
-        logger.warning(f"DuckDuckGo search failed for query '{query}': {e}")
+        logger.warning("Search service failed (%s)", type(e).__name__)
         return []
 
 
@@ -46,7 +45,7 @@ def _search_tavily(query: str, max_results: int) -> list[dict]:
             for r in response.get("results", [])
         ]
     except Exception as e:
-        logger.warning(f"Tavily search failed for query '{query}': {e}")
+        logger.warning("Search service failed (%s)", type(e).__name__)
         return []
 
 
@@ -66,6 +65,7 @@ def _search_wikipedia(query: str, max_results: int) -> list[dict]:
             "format": "json",
             "srlimit": max_results * 2,
         }
+        import requests
         res = requests.get(url, params=params, headers=WIKIPEDIA_HEADERS, timeout=6)
         if res.status_code == 200:
             data = res.json()
@@ -79,7 +79,7 @@ def _search_wikipedia(query: str, max_results: int) -> list[dict]:
                 for hit in hits
             ]
     except Exception as e:
-        logger.warning(f"Wikipedia fallback search failed for query '{query}': {e}")
+        logger.warning("Search service failed (%s)", type(e).__name__)
     return []
 
 

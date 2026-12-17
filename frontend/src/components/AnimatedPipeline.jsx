@@ -8,7 +8,7 @@ const STAGES = [
   { id: 'self_consistency', icon: '🔄',  label: 'Self-Consistency Sampling' },
   { id: 'web_retrieval',    icon: '🌐',  label: 'Web Retrieval (Verified Sources)' },
   { id: 'nli_verification', icon: '⚖️',  label: 'NLI Evidence Verification' },
-  { id: 'xgboost_scoring',   icon: '📊',  label: 'XGBoost Risk Scoring' },
+  { id: 'xgboost_scoring',   icon: '📊',  label: 'Claim Risk Scoring' },
   { id: 'mitigation',        icon: '🛠️',  label: 'Evidence-Grounded Correction' },
   { id: 'post_verification', icon: '🛡️',  label: 'Post-Correction Verification' },
 ];

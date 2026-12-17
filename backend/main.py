@@ -46,7 +46,7 @@ async def health():
 
 
 @app.get("/api/history")
-async def history(limit: int = Query(15, ge=1, le=100)):
+def history(limit: int = Query(15, ge=1, le=100)):
     """Returns past queries and their risk labels from SQLite runtime storage."""
     records = get_recent_history(limit=limit)
     return JSONResponse(content={"history": records})
@@ -108,7 +108,7 @@ async def stream_pipeline(
 
 
 @app.post("/api/query")
-async def query_pipeline(payload: dict):
+def query_pipeline(payload: dict):
     """
     Synchronous endpoint — runs the full pipeline and returns the complete result.
     """

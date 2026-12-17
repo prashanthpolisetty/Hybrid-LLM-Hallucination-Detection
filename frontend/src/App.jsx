@@ -334,7 +334,7 @@ export default function App() {
         <h1 style={styles.title}>LLM Hallucination Detector</h1>
         <p style={styles.subtitle}>
           Verifies statements using Self-Consistency + Authoritative Web Retrieval +
-          DeBERTa-v3 NLI + Trained XGBoost Classifier.
+          DeBERTa-v3 NLI with evidence checks and optional XGBoost scoring.
         </p>
       </div>
 
