@@ -45,3 +45,19 @@ class SpaceView(unittest.TestCase):
 
     def test_leading_year(self):
         self.assertEqual(_clean_claim_text("1969 was a year."), "1969 was a year.")
+
+    def test_risk_and_live_signals(self):
+        metrics = dict.fromkeys(["llm_attempts","original_answer_ms","consistency_ms","nli_ms","retrieval_ms"], 0)
+        claim = dict(risk_label="HIGH", claim_text="Example", explanation="Conflict",
+                     consistency=dict(consistency_score=None, samples=[]), risk_score=None,
+                     evidence=[dict(source_url="https://www.nasa.gov/moon", passage="Evidence",
+                                    entailment_prob=.02, contradiction_prob=.94)])
+        result = dict(overall_risk_label="HIGH", claim_results=[claim], metrics=metrics, original_answer="Example")
+        ui = report(result)
+        self.assertIn("Answer risk<strong>High", ui)
+        self.assertIn("94%", ui)
+        self.assertNotIn("Detector risk score", ui)
+        claim["risk_score"] = 0.0
+        self.assertIn("Detector risk score</span><b>0%", report(result))
+        self.assertIn("pipeline active", progress(0))
+        self.assertNotIn("pipeline active", progress(5))

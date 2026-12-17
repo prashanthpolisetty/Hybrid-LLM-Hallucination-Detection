@@ -40,13 +40,13 @@ def progress(index=-1, message="Ready for a question", seconds=None):
         mark = "✓" if i < index else str(i + 1)
         current = ' aria-current="step"' if state == "now" else ""
         items.append(f'<li class="step {state}"{current}><b>{mark}</b>{title}</li>')
-    elapsed = "" if seconds is None else f"<span>{seconds:.1f} s</span>"
+    elapsed = "" if seconds is None and index < 0 else f'<span class="elapsed" aria-hidden="true">{seconds or 0:.1f} s</span>'
     running = 0 <= index < len(STEPS)
     state = "active" if running else "complete" if index == len(STEPS) else "idle"
     indicator = f"Step {index+1} / {len(STEPS)}" if running else "Complete" if state == "complete" else "Ready" if seconds is None else "Interrupted"
     return (f'<section class="vf pipeline {state}"><div class="line"><b>Verification process</b>'
             f'<span class="phase">{indicator}</span></div><ol class="track">{"".join(items)}</ol>'
-            f'<div class="line status-text" role="status"><span>{escape(message)}</span>{elapsed}</div></section>')
+            f'<div class="line status-text"><span role="status">{escape(message)}</span>{elapsed}</div></section>')
 
 
 def draft(answer, claims):
@@ -95,11 +95,13 @@ def claim_view(claim, number):
     if evidence:
         bars = (meter("Support", max(e["entailment_prob"] for e in evidence), "pos")
                 + meter("Contradiction", max(e["contradiction_prob"] for e in evidence), "neg"))
+    risk = claim.get("risk_score")
+    risk_meter = meter("Detector risk score", risk, "neg") if risk is not None else ""
     return (f'<section class="vf paper claim-card" style="--delay:{min(number, 5)*65}ms"><div class="line"><b>Claim {number}</b>'
             f'<span class="pill {tone}">{label}</span></div>'
             f'<div class="claim">{escape(claim["claim_text"])}</div>'
             f'<p>{escape(claim["explanation"])}</p>'
-            f'{links}<details class="signals"><summary>Model signals</summary>{bars}'
+            f'{risk_meter}{bars}{links}<details class="signals"><summary>Model signals</summary>'
             f'<p>Mean sample similarity · {similarity} (cosine similarity)</p>'
             + '<p>Each bar shows the strongest score across passages. Scores can come from different pages and do not estimate factual accuracy.</p></details></section>')
 
@@ -114,7 +116,10 @@ def report(result):
     stats = [(summary, "Claims"), (len(sources), "Cited pages"), (metrics["llm_attempts"], "Generation calls")]
     domains = {urlsplit(url).hostname for url in sources}
     stats[1] = (f"{len(sources)} · {len(domains)} " + ("domain" if len(domains) == 1 else "domains"), "Cited pages")
-    html = (f'<section class="vf paper verdict {tone}-edge"><div class="line"><b>Original answer</b>'
+    risk = {"HIGH": "High", "LOW": "Low", "UNVERIFIED": "Unknown"}[result["overall_risk_label"]]
+    stats.insert(0, (risk, "Answer risk"))
+    html = '<div class="report-grid"><div class="overview">'
+    html += (f'<section class="vf paper verdict {tone}-edge"><div class="line"><b>Original answer</b>'
             f'<span class="pill {tone}">{label}</span></div>'
             f'<div class="answer">{escape(result["original_answer"])}</div>')
     if result.get("corrected_answer"):
@@ -125,9 +130,7 @@ def report(result):
     elif tone == "bad":
         html += "<p>Correction unavailable. Review the conflicting passages below.</p>"
     html += '<div class="stats">' + "".join(f'<div>{key}<strong>{value}</strong></div>' for value, key in stats) + '</div></section>'
-    if claims:
-        html += '<div class="vf evidence-head">Claim analysis</div>'
-    html += "".join(claim_view(c, i) for i, c in enumerate(claims, 1))
+
     html += '<details class="vf paper"><summary>Processing times and sample answers</summary>'
     for key, name in (("original_answer_ms", "Original answer"), ("consistency_ms", "Sample comparison"),
                       ("retrieval_ms", "Web retrieval"), ("nli_ms", "Evidence inference")):
@@ -136,4 +139,8 @@ def report(result):
     if claims:
         for i, sample in enumerate(claims[0]["consistency"]["samples"], 1):
             html += f'<p><b>Sample {i}</b> · {escape(sample)}</p>'
-    return html + '</details>'
+    html += '</details></div><div class="analysis">'
+    if claims:
+        html += '<div class="vf evidence-head">Claim analysis</div>'
+        html += "".join(claim_view(c, i) for i, c in enumerate(claims, 1))
+    return html + '</div></div>'

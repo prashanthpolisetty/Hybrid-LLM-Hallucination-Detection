@@ -92,13 +92,15 @@ def check(question):
                 return
             else:
                 continue
-            yield progress(index, text, time.monotonic() - start), draft(answer, claims)
+            # Preserve the existing draft while only the timeline changes.
+            preview = draft(answer, claims) if index == 1 or key[0] == "claim_extraction" else gr.skip()
+            yield progress(index, text, time.monotonic() - start), preview
     except Exception:
         logging.exception("Verification could not finish")
         yield progress(-1, "Verification interrupted. Please retry.", time.monotonic() - start), draft(answer, claims)
 
 
-with gr.Blocks(title="Hybrid LLM Verifier") as demo:
+with gr.Blocks(title="Hybrid LLM Verifier", fill_width=True) as demo:
     gr.HTML(header(), elem_id="hero")
     with gr.Row(elem_id="compose"):
         question = gr.Textbox(label="Question", show_label=False, container=False, lines=1,
@@ -112,7 +114,34 @@ with gr.Blocks(title="Hybrid LLM Verifier") as demo:
     gr.HTML("""<div class="vf note">Qwen 2.5 · MiniLM · DeBERTa NLI · Evidence rules<br>
     Search providers may receive your question. Avoid private information. First run may take a minute.</div>""")
     gr.on(triggers=[button.click, question.submit], fn=check, inputs=question,
-          outputs=[steps, output], concurrency_limit=1, show_progress="hidden")
+          outputs=[steps, output], trigger_mode="once", concurrency_limit=1, show_progress="hidden")
+
+# Keep elapsed time moving between pipeline events without server polling.
+CLOCK = """() => {
+    const watch = () => {
+        const panel = document.getElementById("stage-panel");
+        if (!panel) { setTimeout(watch, 250); return; }
+        let origin, interval;
+        const update = () => {
+            const clock = panel.querySelector(".active .elapsed");
+            if (!clock) {
+                clearInterval(interval);
+                interval = origin = undefined;
+                return;
+            }
+            if (interval !== undefined) return;
+            origin = performance.now() - (parseFloat(clock.textContent) || 0) * 1000;
+            interval = setInterval(() => {
+                const live = panel.querySelector(".active .elapsed");
+                if (live) live.textContent = Math.floor((performance.now()-origin)/1000) + " s";
+                else update();
+            }, 1000);
+        };
+        new MutationObserver(update).observe(panel, {childList:true, subtree:true});
+        update();
+    };
+    watch();
+}"""
 
 if __name__ == "__main__":
-    demo.queue(max_size=5).launch(css=Path(__file__).with_name("src").joinpath("verifier.css").read_text())
+    demo.queue(max_size=5).launch(js=CLOCK, css=Path(__file__).with_name("src").joinpath("verifier.css").read_text())

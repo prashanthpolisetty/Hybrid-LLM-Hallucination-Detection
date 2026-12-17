@@ -1,5 +1,5 @@
 /* Space shell and typography */
-.gradio-container{max-width:1040px!important;margin:auto!important;padding:12px 24px 24px!important}
+.gradio-container{box-sizing:border-box!important;width:100%!important;max-width:none!important;margin:0!important;padding:12px clamp(16px,3vw,60px) 24px!important}
 .vf{--ink:#122435;--muted:#536478;--edge:#d8e1ea;--sheet:#fff;--wash:#f1f6fa;--a:#006b63;--mint:#65f7d5;--blue:#557bea;font:15px/1.55 system-ui,sans-serif;color:var(--ink);overflow-wrap:anywhere}
 .dark .vf{--ink:#f0f6ff;--muted:#afc2d7;--edge:#28394b;--sheet:#101b29;--wash:#182839;--a:#68ecd0;--blue:#9bb7ff}
 .vf *{box-sizing:border-box}
@@ -137,3 +137,35 @@
 }
 .gradio-container:has(#reduce-motion input:checked) :is(.vf,.vf *,#verify),.gradio-container:has(#reduce-motion input:checked) :is(.vf *,#verify):after{animation:none!important;transition:none!important}
 @media(prefers-reduced-motion:reduce){.vf,.vf *,.vf *:after,#verify,#verify:after{animation:none!important;transition:none!important}}
+
+/* Let the workspace fill the Space even when Gradio shrink-wraps its form. */
+gradio-app, .gradio-container:has(#hero), .gradio-container:has(#hero) > .main,
+.gradio-container:has(#hero) .wrap:has(#hero), .gradio-container:has(#hero) form:has(#hero){
+  width:100%!important;max-width:none!important;min-width:0!important;box-sizing:border-box
+}
+#hero,#stage-panel,#findings,#compose{width:100%!important;max-width:none!important;box-sizing:border-box}
+.report-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.report-grid>*{min-width:0}
+.vf .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.vf .stats div:first-child{grid-column:auto}
+.vf .meter{margin:10px 0}
+.vf .rail{height:6px}
+.vf .elapsed{font-variant-numeric:tabular-nums}
+.vf.pipeline.active{position:relative;overflow:hidden}
+.vf.pipeline.active:after{content:"";position:absolute;bottom:0;left:0;width:38%;height:4px;background:linear-gradient(90deg,transparent,#19ccaf,#579aff,transparent);animation:travel 1.6s linear infinite}
+@keyframes travel{from{transform:translateX(-100%)}to{transform:translateX(270%)}}
+.vf.active .status-text span:first-child{display:flex;align-items:center;gap:10px}
+.vf.active .status-text span:first-child:before{content:"";width:14px;height:14px;flex:none;border:2px solid var(--edge);border-top-color:var(--a);border-right-color:var(--a);border-radius:50%;animation:rotate .8s linear infinite}
+.gradio-container:has(.pipeline.active) #verify{pointer-events:none;filter:saturate(.7)}
+.gradio-container:has(.pipeline.active) #verify:after{animation:travel 1.5s linear infinite}
+.gradio-container:has(.pipeline.active) .orb *{animation-play-state:paused}
+@media(min-width:960px){
+  .report-grid{grid-template-columns:minmax(0, .95fr) minmax(0,1.05fr);gap:24px}
+  .vf.intro{padding:24px 4%;min-height:182px}
+  .vf.intro p{max-width:640px}
+  .vf .orb{width:158px;right:12%}
+  .vf.intro h1{font-size:46px!important}
+  .vf .evidence-head,.vf.evidence-head{margin:0 0 10px}
+}
+@media(prefers-reduced-motion:reduce){.vf.active .status-text span:first-child:before,.vf.pipeline.active:after{animation:none!important}}
+.gradio-container:has(#reduce-motion input:checked) .vf.active .status-text span:first-child:before,.gradio-container:has(#reduce-motion input:checked) .vf.pipeline.active:after{animation:none!important}
