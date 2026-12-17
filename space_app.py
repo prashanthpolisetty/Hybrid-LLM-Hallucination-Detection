@@ -1,5 +1,7 @@
 """Gradio entry point for the hosted verifier. This path requires no paid API."""
 import os
+import logging
+import time
 os.environ["HOSTED_APP"] = "1"
 
 import gradio as gr
@@ -19,13 +21,27 @@ def generate_on_gpu(prompt, temperature):
     return chat.invoke([SimpleNamespace(content=prompt)]).content
 
 
+_cpu_until = 0.0
+
+
 class HostedChat:
     managed_gpu = True
     temperature = 0.0
 
     def invoke(self, messages):
         from types import SimpleNamespace
-        return SimpleNamespace(content=generate_on_gpu(messages[-1].content, self.temperature))
+        global _cpu_until
+        if time.monotonic() >= _cpu_until:
+            try:
+                return SimpleNamespace(content=generate_on_gpu(messages[-1].content, self.temperature))
+            except Exception as exc:
+                # A free accelerator can disappear between requests. Use ordinary
+                # CPU inference for the next five minutes without retrying the GPU.
+                logging.warning("ZeroGPU unavailable (%s). Switching to CPU.", type(exc).__name__)
+                _cpu_until = time.monotonic() + 300
+        cpu = space_cpu.CPUChat()
+        cpu.temperature = self.temperature
+        return cpu.invoke(messages)
 
 
 space_cpu.hosted_chat = HostedChat
