@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import concurrent.futures
-from src.config_loader import cfg, GEMINI_API_KEY
+from src.config_loader import cfg, GEMINI_API_KEY, CPU_CHAT, HOSTED
 
 from collections import OrderedDict
 from contextvars import ContextVar
@@ -76,6 +76,9 @@ def get_llm(phase: int | None = None, model_name: str | None = None):
     """
     active_phase = phase or cfg["llm"]["phase"]
     if active_phase == 1:
+        if CPU_CHAT:
+            from src.llm import space_cpu
+            return getattr(space_cpu, "hosted_chat", space_cpu.CPUChat)()
         if not GEMINI_API_KEY:
             raise EnvironmentError(
                 "GEMINI_API_KEY is not set. Add it to your .env file."
@@ -89,6 +92,8 @@ def get_llm(phase: int | None = None, model_name: str | None = None):
 
 def _invoke_with_timeout(llm, message, timeout: float = 20.0) -> str:
     """Limit caller wait. A running synchronous provider call may finish later."""
+    if CPU_CHAT:
+        timeout = max(timeout, 120)
     metrics = _metrics.get()
     if metrics is not None:
         metrics["llm_attempts"] += 1
@@ -114,7 +119,7 @@ def generate(
     import time
     from langchain_core.messages import HumanMessage
 
-    cacheable = (temperature if temperature is not None else cfg["llm"]["temperature"]) == 0
+    cacheable = not HOSTED and (temperature if temperature is not None else cfg["llm"]["temperature"]) == 0
     key = _cache_key(prompt, phase, model_name)
     if cacheable:
         with _lock:

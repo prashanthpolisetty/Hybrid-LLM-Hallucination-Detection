@@ -34,6 +34,14 @@ cfg: dict = _load_yaml(CONFIG_FILE)
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 TAVILY_API_KEY: str = os.getenv("TAVILY_API_KEY", "")
 
+HOSTED = os.getenv("HOSTED_APP") == "1"
+CPU_CHAT = HOSTED and not GEMINI_API_KEY
+if CPU_CHAT:
+    from src.llm.space_cpu import MODEL
+    cfg["llm"]["gemini_model"] = MODEL
+elif GEMINI_API_KEY and os.getenv("GEMINI_MODEL"):
+    cfg["llm"]["gemini_model"] = os.environ["GEMINI_MODEL"]
+
 # Authoritative domain whitelist (normalized lowercase, stripped trailing dots)
 _exact_domains: list[str] = [
     d.strip().lower().rstrip(".") for d in cfg["web_retrieval"]["authoritative_domains"]

@@ -19,10 +19,30 @@ from fastapi.responses import JSONResponse
 from sse_starlette.sse import EventSourceResponse
 from src.pipeline import run_pipeline
 from src.storage import init_db, get_recent_history
-from src.config_loader import cfg
+from src.config_loader import cfg, HOSTED
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
+
+_slots = threading.BoundedSemaphore(1)
+
+
+def execute(question, phase, model_name):
+    if not HOSTED:
+        yield from run_pipeline(question, phase=phase, model_name=model_name)
+        return
+    if not question.strip() or len(question) > 500 or phase != 1 or model_name:
+        raise ValueError("Invalid request")
+    if not _slots.acquire(blocking=False):
+        raise RuntimeError("Busy")
+    try:
+        yield from run_pipeline(question.strip(), phase=1)
+    finally:
+        _slots.release()
+
 
 # Initialize DB on startup
-init_db()
+if not HOSTED:
+    init_db()
 
 app = FastAPI(
     title="Hybrid LLM Hallucination Detector",
@@ -42,13 +62,13 @@ app.add_middleware(
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "version": "1.0.0"}
+    return {"status": "ok", "version": "1.0.0", "model": cfg["llm"]["gemini_model"]}
 
 
 @app.get("/api/history")
 def history(limit: int = Query(15, ge=1, le=100)):
     """Returns past queries and their risk labels from SQLite runtime storage."""
-    records = get_recent_history(limit=limit)
+    records = [] if HOSTED else get_recent_history(limit=limit)
     return JSONResponse(content={"history": records})
 
 
@@ -68,13 +88,13 @@ async def stream_pipeline(
 
         def worker():
             try:
-                for event in run_pipeline(question, phase=phase, model_name=model_name):
+                for event in execute(question, phase, model_name):
                     q.put(event)
             except Exception as e:
                 q.put({
                     "stage": "error",
                     "status": "error",
-                    "data": {"error": str(e)},
+                    "data": {"error": ("Server busy. Please retry shortly." if str(e) == "Busy" else "Verification failed. Please retry.") if HOSTED else str(e)},
                 })
             finally:
                 q.put(sentinel)
@@ -112,6 +132,8 @@ def query_pipeline(payload: dict):
     """
     Synchronous endpoint — runs the full pipeline and returns the complete result.
     """
+    if HOSTED:
+        return JSONResponse(status_code=403, content={"error": "Use the streaming interface."})
     question = payload.get("question", "").strip()
     phase = int(payload.get("phase", 1))
     model_name = payload.get("model_name", None)
@@ -120,9 +142,14 @@ def query_pipeline(payload: dict):
         return JSONResponse(status_code=400, content={"error": "Question is required."})
 
     results = {}
-    for event in run_pipeline(question, phase=phase, model_name=model_name):
+    for event in execute(question, phase, model_name):
         if event["stage"] == "complete":
             results = event["data"]
             break
 
     return JSONResponse(content=results)
+
+
+if HOSTED:
+    dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

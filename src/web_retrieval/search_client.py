@@ -16,7 +16,10 @@ logger = logging.getLogger(__name__)
 
 def _search_duckduckgo(query: str, max_results: int) -> list[dict]:
     try:
-        from duckduckgo_search import DDGS
+        try:
+            from ddgs import DDGS
+        except ImportError:
+            from duckduckgo_search import DDGS
         raw_results = []
         with DDGS(timeout=6) as ddgs:
             for r in ddgs.text(query, max_results=max_results * 3):
@@ -50,7 +53,7 @@ def _search_tavily(query: str, max_results: int) -> list[dict]:
 
 
 WIKIPEDIA_HEADERS = {
-    "User-Agent": "HybridLLMHallucinationDetector/1.0 (academic.research@majorproject.edu)"
+    "User-Agent": "HybridLLMHallucinationDetector/1.0 (https://github.com/prashanthpolisetty/Hybrid-LLM-Hallucination-Detection)"
 }
 
 

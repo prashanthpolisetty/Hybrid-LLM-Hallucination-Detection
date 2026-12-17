@@ -5,6 +5,7 @@ import AnimatedPipeline from './components/AnimatedPipeline';
 import ResultView from './components/ResultView';
 import './index.css';
 
+const HOSTED = import.meta.env.VITE_HOSTED === '1';
 const BACKEND_URL = '';
 
 const STAGE_ORDER = [
@@ -323,9 +324,9 @@ export default function App() {
         <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
           Major Project: LLM Hallucination Detection & Mitigation
         </span>
-        <button style={styles.historyBtn} onClick={handleOpenHistory}>
+        {!HOSTED && <button style={styles.historyBtn} onClick={handleOpenHistory}>
           📜 Runtime History
-        </button>
+        </button>}
       </div>
 
       {/* Header */}
@@ -345,6 +346,7 @@ export default function App() {
           <div style={styles.inputRow}>
             <textarea
               rows={3}
+              maxLength={HOSTED ? 500 : undefined}
               style={styles.textarea}
               placeholder="e.g. Who was the first person to walk on the Moon and in what year?"
               value={question}
@@ -380,7 +382,12 @@ export default function App() {
             </div>
           </div>
 
-          {/* Model / Phase Selector */}
+          {HOSTED ? (
+            <p style={styles.presetTitle}>
+              CPU demo · One request at a time. The first answer may take a minute.
+              Questions may be sent to search and model providers. Avoid personal information.
+            </p>
+          ) : (
           <div style={{ marginTop: '16px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '14px' }}>
             <span style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '1px', color: 'var(--text-muted)', display: 'block', marginBottom: '10px' }}>
               LLM Backend:
@@ -450,10 +457,11 @@ export default function App() {
             {/* Info row under selector */}
             <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '8px', lineHeight: 1.5 }}>
               {phase === 1
-                ? '☁️ Gemini API · ~8 calls/query · Free tier: 15 RPM limit · wait 30s between queries'
+                ? '☁️ Gemini API · 3 generations plus optional correction'
                 : `🖥️ ${localModel} running via Ollama · nomic-embed-text for evidence ranking · unlimited usage`}
             </p>
           </div>
+          )}
         </div>
       )}
 

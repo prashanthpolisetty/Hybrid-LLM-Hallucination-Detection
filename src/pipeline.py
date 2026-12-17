@@ -23,7 +23,7 @@ from src.features.engineer import build_feature_vector, determine_retrieval_stat
 from src.detector.predictor import predict
 from src.mitigation.corrector import correct_multiple, verify_correction
 from src.storage import save_query, save_claim, save_evidence
-from src.config_loader import cfg
+from src.config_loader import cfg, HOSTED
 
 logger = logging.getLogger(__name__)
 
@@ -254,35 +254,36 @@ def _run(question: str, phase: int | None = None, model_name: str | None = None,
         ]
 
     # ── Persist Run Data to SQLite Database ───────────────────
-    try:
-        active_model = cfg["llm"]["gemini_model"] if phase != 2 else (model_name or cfg["llm"]["local_model"])
-        q_id = save_query(
-            question=clean_question,
-            raw_answer=original_answer,
-            llm_model=active_model,
-            overall_risk=overall_risk,
-            corrected_answer=final_corrected,
-        )
-        for idx, c in enumerate(claim_results, 1):
-            c_id = save_claim(
-                query_id=q_id,
-                claim_index=idx,
-                claim_text=c["claim_text"],
-                risk_score=c["risk_score"],
-                risk_label=c["risk_label"],
+    if not HOSTED:
+        try:
+            active_model = cfg["llm"]["gemini_model"] if phase != 2 else (model_name or cfg["llm"]["local_model"])
+            q_id = save_query(
+                question=clean_question,
+                raw_answer=original_answer,
+                llm_model=active_model,
+                overall_risk=overall_risk,
+                corrected_answer=final_corrected,
             )
-            for ev in c.get("evidence", []):
-                save_evidence(
-                    claim_id=c_id,
-                    source_url=ev.get("source_url", ""),
-                    passage_text=ev.get("passage", ""),
-                    similarity_score=ev.get("similarity", 0.0),
-                    entailment_prob=ev.get("entailment_prob", 0.0),
-                    contradiction_prob=ev.get("contradiction_prob", 0.0),
-                    neutral_prob=ev.get("neutral_prob", 0.0),
+            for idx, c in enumerate(claim_results, 1):
+                c_id = save_claim(
+                    query_id=q_id,
+                    claim_index=idx,
+                    claim_text=c["claim_text"],
+                    risk_score=c["risk_score"],
+                    risk_label=c["risk_label"],
                 )
-    except Exception as e:
-        logger.warning(f"Error persisting to SQLite: {e}")
+                for ev in c.get("evidence", []):
+                    save_evidence(
+                        claim_id=c_id,
+                        source_url=ev.get("source_url", ""),
+                        passage_text=ev.get("passage", ""),
+                        similarity_score=ev.get("similarity", 0.0),
+                        entailment_prob=ev.get("entailment_prob", 0.0),
+                        contradiction_prob=ev.get("contradiction_prob", 0.0),
+                        neutral_prob=ev.get("neutral_prob", 0.0),
+                    )
+        except Exception as e:
+            logger.warning(f"Error persisting to SQLite: {e}")
 
     # ── Final Complete Event ───────────────────────────────────
     yield {
