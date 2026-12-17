@@ -159,6 +159,11 @@ def generate_samples(prompt: str, n: int, phase: int | None = None,
     llm = get_llm(phase, model_name=model_name)
     llm.temperature = cfg["llm"]["consistency_temperature"]
     message = HumanMessage(content=prompt)
+    if n > 1 and llm.temperature > 0 and getattr(llm, "managed_gpu", False) is True:
+        metrics = _metrics.get()
+        if metrics is not None:
+            metrics["llm_attempts"] += 1
+        return [text for text in llm.draw(prompt, n) if text]
     samples = []
     for _ in range(n):
         try:

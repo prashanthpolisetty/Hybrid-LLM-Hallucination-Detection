@@ -42,7 +42,7 @@ def _clean_claim_text(text: str) -> str:
     """Cleans up punctuation, leading conjunctions, and formatting."""
     t = text.strip()
     # Strip leading bullet points or numbers (e.g., '1.', '•', '-')
-    t = re.sub(r"^[\s\d\.\-\*\•\)]+", "", t).strip()
+    t = re.sub(r"^(?:[-*•]\s*|\d+[.)]\s+)", "", t).strip()
     # Strip leading conjunctions
     t = re.sub(r"^(and|but|however|moreover|furthermore|also|in addition),?\s+", "", t, flags=re.IGNORECASE).strip()
     # Strip trailing punctuation
@@ -117,12 +117,11 @@ def extract_claims(
     doc = nlp(clean_answer)
 
     # ── Contextual Expansion for Elliptical Answers ───────────────────────────
-    # Answers like "Neil Armstrong in 1969." lack a finite main verb or are ultra-short.
+    # Answers like "Neil Armstrong in 1969." lack a finite main verb.
     # Preserve question context to avoid losing semantic predicates.
     has_finite_verb = any(t.pos_ in ("VERB", "AUX") for t in doc)
-    word_count = len(clean_answer.split())
 
-    if (word_count <= 6 or not has_finite_verb) and clean_question:
+    if not has_finite_verb and clean_question:
         q_clean = clean_question.rstrip("?").strip()
         expanded_claim = _clean_claim_text(f"{clean_answer} in response to: {q_clean}")
         return [{
@@ -138,7 +137,7 @@ def extract_claims(
     lines = [line.strip() for line in re.split(r"\r?\n+", clean_answer) if line.strip()]
 
     for line in lines:
-        line_doc = nlp(line)
+        line_doc = doc if line == clean_answer else nlp(line)
         for sent in line_doc.sents:
             clauses = _decompose_sentence(sent)
             extracted_claims.extend(clauses)
