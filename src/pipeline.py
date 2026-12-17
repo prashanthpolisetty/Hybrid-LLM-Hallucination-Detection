@@ -119,12 +119,12 @@ def _run(question: str, phase: int | None = None, model_name: str | None = None,
     retrieval = _coordinator.submit(_retrieve_all, texts, deadline)
     for c in claims:
         yield {"stage": "self_consistency", "status": "start", "data": {"claim_id": c["id"]}}
+        yield {"stage": "web_retrieval", "status": "start", "data": {"claim_id": c["id"]}}
     scores, vectors = evaluate_claim_consistency(
         clean_question, texts, phase=phase, model_name=model_name)
     metrics["consistency_ms"] = round((perf_counter() - start) * 1000, 1)
     for c in claims:
         yield {"stage": "self_consistency", "status": "done", "data": {"claim_id": c["id"]}}
-        yield {"stage": "web_retrieval", "status": "start", "data": {"claim_id": c["id"]}}
 
     sources, search_errors, pages, failed, retrieval_ms = retrieval.result()
     metrics.update(unique_urls=len(pages) + len(failed), failed_urls=len(failed),

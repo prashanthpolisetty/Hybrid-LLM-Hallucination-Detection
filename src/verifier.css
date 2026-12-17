@@ -42,3 +42,15 @@ color:var(--ink);font:15px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
 .vf summary:focus-visible,.vf a:focus-visible{outline:2px solid var(--a)}
 .vf.note{color:var(--quiet);font-size:12px;padding:12px 0;border-top:1px solid var(--edge)}
 @media(max-width:660px){.gradio-container{padding:10px!important}.vf .step{flex-direction:column;gap:4px;font-size:11px;padding:9px 0}.vf .track{gap:3px}.vf .tag{display:none}.vf.paper{padding:14px}.vf .stats div{font-size:11px;padding:7px}.vf .stats strong{font-size:13px}.vf .line{font-size:13px}.vf .brand{font-size:16px}}
+/* Gradio applies its text color to nested HTML elements in dark mode. */
+.vf .step.done,.vf .step.done b,.vf .pill.good{background:#d9f5e9!important;color:#07533f!important}
+.vf .pill.warn{color:#723d00!important}
+.vf .pill.bad{color:#8c1931!important}
+.vf .step.now,.vf .step.now b,.vf .mark{color:#fff!important}
+.vf .step.done b{border-color:#8ac7ae}
+.vf .citation a,.vf details summary{color:var(--a)!important}
+.vf .citation p{padding:6px 0;line-height:1.65}
+.vf .citation p+p{border-top:1px solid var(--edge)}
+.vf .step{white-space:nowrap}
+@media(max-width:760px){.vf .step{flex-direction:column;gap:5px}}
+@media(max-width:390px){.vf .step{white-space:normal;text-align:center;font-size:10px}}

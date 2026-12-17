@@ -213,10 +213,11 @@ export default function ClaimCard({ claim }) {
 
           {claim.evidence && claim.evidence.length > 0 && (
             <div style={styles.evidenceSection}>
-              <div style={styles.evidenceTitle}>Retrieved Authoritative Evidence:</div>
-              {claim.evidence.slice(0, 2).map((ev, idx) => (
+              <div style={styles.evidenceTitle}>Retrieved passages</div>
+              {claim.evidence.map((ev, idx) => (
                 <div key={idx} style={styles.evidenceItem}>
-                  <div>"{ev.passage}"</div>
+                  <strong>{ev.verdict === 'entailment' ? 'Supports' : ev.verdict === 'contradiction' ? 'Contradicts' : 'Neutral'}</strong>
+                  <div>“{ev.passage}”</div>
                   {ev.source_url && (
                     <a
                       href={ev.source_url}
@@ -224,7 +225,7 @@ export default function ClaimCard({ claim }) {
                       rel="noreferrer"
                       style={styles.sourceLink}
                     >
-                      🔗 {ev.source_url}
+                      {ev.source_url.split('/')[2]} ↗
                     </a>
                   )}
                 </div>

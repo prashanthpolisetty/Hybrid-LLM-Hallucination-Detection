@@ -29,23 +29,31 @@ def draft(answer, claims):
             + (f'<ol>{lines}</ol>' if len(claims) > 1 else "") + "</section>")
 
 
-def citation(item):
+def citation(item, related=()):
     url = item.get("source_url", "")
     if not url or not url.startswith(("https://", "http://")) or not is_authoritative(url):
         return ""
     parts = urlsplit(url)
     title = unquote(parts.path.rstrip("/").split("/")[-1]).replace("_", " ")
     name = parts.hostname + (" / " + title[:75] if title else "")
-    label = {"entailment": "Supports", "contradiction": "Contradicts"}.get(item.get("verdict"), "Neutral")
+    passages = [item, *related]
+    def position(entry):
+        return {"entailment": "Supports", "contradiction": "Contradicts"}.get(entry.get("verdict"), "Neutral")
+    label = position(item) if len({position(e) for e in passages}) == 1 else "Mixed"
+    body = "".join(f'<p><b>{position(e)}</b> · {escape(e["passage"])}</p>' for e in passages)
+    action = "Read passage" if not related else f"Read {len(passages)} passages"
     return (f'<div class="citation"><span>{label}</span> '
             f'<a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{escape(name)} ↗</a>'
-            f'<details><summary>Read passage</summary><p>{escape(item["passage"])}</p></details></div>')
+            f'<details><summary>{action}</summary>{body}</details></div>')
 
 
 def claim_view(claim, number):
     tone, label = LABELS[claim["risk_label"]]
     evidence = sorted(claim["evidence"], key=lambda e: max(e["entailment_prob"], e["contradiction_prob"]), reverse=True)
-    links = "".join(citation(item) for item in evidence)
+    grouped = {}
+    for item in evidence:
+        grouped.setdefault(item["source_url"], []).append(item)
+    links = "".join(citation(items[0], items[1:]) for items in grouped.values())
     score = claim["consistency"]["consistency_score"]
     similarity = "Unavailable" if score is None else f"{score:.2f}"
     return (f'<section class="vf paper"><div class="line"><b>Claim {number}</b>'
@@ -84,7 +92,7 @@ def report(result):
     for key, name in (("original_answer_ms", "Original answer"), ("consistency_ms", "Sample comparison"),
                       ("retrieval_ms", "Web retrieval"), ("nli_ms", "Evidence inference")):
         html += f'<div class="line"><span>{name}</span><b>{metrics[key]/1000:.2f} s</b></div>'
-    html += "<p>Retrieval and sample comparison overlap. Both samples are generated in one batch.</p>"
+    html += "<p>Retrieval and sample comparison overlap. The hosted model requests two samples in one batch.</p>"
     if claims:
         for i, sample in enumerate(claims[0]["consistency"]["samples"], 1):
             html += f'<p><b>Sample {i}</b> · {escape(sample)}</p>'

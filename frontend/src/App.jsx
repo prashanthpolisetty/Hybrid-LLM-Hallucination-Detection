@@ -234,7 +234,9 @@ export default function App() {
   const [phase, setPhase] = useState(1);
   const [localModel, setLocalModel] = useState('qwen2.5:7b');
   const [appState, setAppState] = useState('idle'); // idle | running | done | error
-  const [activeStage, setActiveStage] = useState(null);
+  const [activeStage, setActiveStage] = useState([]);
+  const [draft, setDraft] = useState('');
+  const [claimCount, setClaimCount] = useState(null);
   const [completedStages, setCompletedStages] = useState([]);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -264,7 +266,9 @@ export default function App() {
       if (!q) return;
 
       setAppState('running');
-      setActiveStage(null);
+      setActiveStage([]);
+      setDraft('');
+      setClaimCount(null);
       setCompletedStages([]);
       setResult(null);
       setError('');
@@ -273,15 +277,30 @@ export default function App() {
       const url = `${BACKEND_URL}/api/stream?question=${encodeURIComponent(q)}&phase=${phase}${modelParam}`;
       const evtSource = new EventSource(url);
 
+      let count = 0;
+      const finished = new Map();
+      const perClaim = new Set(['self_consistency', 'web_retrieval', 'nli_verification', 'xgboost_scoring']);
       STAGE_ORDER.forEach((stageId) => {
         evtSource.addEventListener(stageId, (e) => {
           const data = JSON.parse(e.data);
           if (data.status === 'start') {
-            setActiveStage(stageId);
-          } else if (data.status === 'done') {
-            setCompletedStages((prev) => [...new Set([...prev, stageId])]);
-            setActiveStage(null);
+            setActiveStage(prev => [...new Set([...prev, stageId])]);
+            return;
           }
+          if (data.status !== 'done') return;
+          if (stageId === 'llm_generation') setDraft(data.answer);
+          if (stageId === 'claim_extraction') {
+            count = data.claims.length;
+            setClaimCount(count);
+          }
+          if (perClaim.has(stageId)) {
+            if (!finished.has(stageId)) finished.set(stageId, new Set());
+            const ids = finished.get(stageId);
+            ids.add(data.claim_id);
+            if (ids.size < count) return;
+          }
+          setCompletedStages(prev => [...new Set([...prev, stageId])]);
+          setActiveStage(prev => prev.filter(id => id !== stageId));
         });
       });
 
@@ -311,7 +330,9 @@ export default function App() {
   const handleReset = () => {
     setAppState('idle');
     setQuestion('');
-    setActiveStage(null);
+    setActiveStage([]);
+    setDraft('');
+    setClaimCount(null);
     setCompletedStages([]);
     setResult(null);
     setError('');
@@ -468,6 +489,13 @@ export default function App() {
       {/* Animated pipeline tracker */}
       {appState === 'running' && (
         <div style={styles.pipelineCard}>
+          {draft && (
+            <section aria-live="polite" style={{ padding: '20px 26px 0', lineHeight: 1.55 }}>
+              <strong style={{ color: '#fbbf24' }}>Draft · awaiting verification</strong>
+              <p>{draft}</p>
+              {claimCount !== null && <small>Claims found · {claimCount}</small>}
+            </section>
+          )}
           <AnimatedPipeline
             activeStage={activeStage}
             completedStages={completedStages}

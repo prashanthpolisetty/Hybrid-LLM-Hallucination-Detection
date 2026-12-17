@@ -35,5 +35,13 @@ class SpaceView(unittest.TestCase):
         self.assertIn("Unverified", ui)
         self.assertIn("No factual claims", ui)
 
+    def test_source_group_keeps_all_passages(self):
+        link = citation(dict(source_url="https://www.nasa.gov/moon", passage="First"),
+                        [dict(passage="Second")])
+        self.assertEqual(link.count("<a href="), 1)
+        self.assertIn("Read 2 passages", link)
+        self.assertIn("First", link)
+        self.assertIn("Second", link)
+
     def test_leading_year(self):
         self.assertEqual(_clean_claim_text("1969 was a year."), "1969 was a year.")
