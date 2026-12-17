@@ -20,6 +20,7 @@ def generate_on_gpu(prompt, temperature):
 
 
 class HostedChat:
+    managed_gpu = True
     temperature = 0.0
 
     def invoke(self, messages):

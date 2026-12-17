@@ -21,7 +21,7 @@ from threading import Lock
 if TYPE_CHECKING:
     from sentence_transformers import CrossEncoder
 
-from src.config_loader import cfg
+from src.config_loader import cfg, HOSTED
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +46,9 @@ def _load_encoder() -> CrossEncoder:
         from sentence_transformers import CrossEncoder
         logger.info(f"Loading NLI CrossEncoder model: {MODEL_NAME}")
         # max_length=512 ensures long passages are safely truncated without crashing
-        _encoder = CrossEncoder(MODEL_NAME, max_length=512)
+        _encoder = CrossEncoder(MODEL_NAME, max_length=512, device="cpu" if HOSTED else None)
         # Inspect model's internal id2label mapping directly
-        config_id2label = getattr(_encoder.config, "id2label", None)
+        config_id2label = getattr(getattr(_encoder, "config", None), "id2label", None)
         if config_id2label:
             # Normalize labels to lowercase: e.g. {0: 'contradiction', 1: 'entailment', 2: 'neutral'}
             _label_mapping = {int(idx): label.lower() for idx, label in config_id2label.items()}

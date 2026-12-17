@@ -97,6 +97,9 @@ def _invoke_with_timeout(llm, message, timeout: float = 20.0) -> str:
     metrics = _metrics.get()
     if metrics is not None:
         metrics["llm_attempts"] += 1
+    if getattr(llm, "managed_gpu", False):
+        # Stay on the Gradio request thread so ZeroGPU keeps its request context.
+        return llm.invoke([message]).content.strip()
     future = _pool.submit(llm.invoke, [message])
     try:
         content = future.result(timeout=timeout).content

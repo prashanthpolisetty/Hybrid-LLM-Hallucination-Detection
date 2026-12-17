@@ -12,7 +12,7 @@ Usage:
 from __future__ import annotations
 import logging
 import numpy as np
-from src.config_loader import cfg
+from src.config_loader import cfg, HOSTED
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,6 @@ def get_encoder(phase: int | None = None):
     # Phase 1 — SentenceTransformer singleton
     if _st_encoder is None:
         from sentence_transformers import SentenceTransformer
-        _st_encoder = SentenceTransformer(cfg["evidence"]["semantic_ranker_model"])
+        _st_encoder = SentenceTransformer(cfg["evidence"]["semantic_ranker_model"], device="cpu" if HOSTED else None)
         logger.info(f"SentenceTransformer loaded: {cfg['evidence']['semantic_ranker_model']}")
     return _st_encoder
