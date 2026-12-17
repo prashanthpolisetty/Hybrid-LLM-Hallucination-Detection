@@ -50,7 +50,7 @@ space_cpu.hosted_chat = HostedChat
 
 
 from pathlib import Path
-from src.verifier_view import draft, progress, report
+from src.verifier_view import draft, header, progress, report
 
 
 def check(question):
@@ -76,7 +76,7 @@ def check(question):
                 index, text = 1, "Identifying factual claims…"
             elif key == ("claim_extraction", "done"):
                 claims = data["claims"]
-                index, text = 2, f"Claims found · {len(claims)}. Comparing model samples and searching the web…"
+                index, text = 2, "Comparing model samples and searching the web…"
             elif key == ("self_consistency", "done"):
                 index, text = 2, "Sample check complete. Collecting web passages…"
             elif key == ("nli_verification", "start"):
@@ -99,22 +99,20 @@ def check(question):
 
 
 with gr.Blocks(title="Hybrid LLM Verifier") as demo:
-    gr.HTML("""<header class="vf mast"><div class="brand"><span class="mark">✓</span>
-    <span>Hybrid LLM Verifier</span></div><span class="tag">Research demo</span></header>
-    <section class="vf intro"><h1>Check an AI answer</h1>
-    <p>Ask a question. See which claims the sources support, contradict or leave open.</p></section>""")
+    gr.HTML(header(), elem_id="hero")
     with gr.Row(elem_id="compose"):
         question = gr.Textbox(label="Question", show_label=False, container=False, lines=1,
-                              placeholder="Ask a factual question…", max_lines=4, scale=5, elem_id="ask")
-        button = gr.Button("Check answer →", variant="primary", scale=1, min_width=155, elem_id="verify")
+                              placeholder="What would you like to verify?", max_lines=4, scale=5, elem_id="ask")
+        button = gr.Button("Verify answer →", variant="primary", scale=1, min_width=155, elem_id="verify")
     gr.Examples([["What is the capital of Australia?"], ["Who first walked on the Moon?"],
                  ["Why does ice float?"]], inputs=question, label="Try a question")
-    steps = gr.HTML(progress())
-    output = gr.HTML("")
+    steps = gr.HTML(progress(), elem_id="stage-panel")
+    output = gr.HTML("", elem_id="findings")
+    gr.Checkbox(label="Reduce motion", value=False, elem_id="reduce-motion", container=False)
     gr.HTML("""<div class="vf note">Qwen 2.5 · MiniLM · DeBERTa NLI · Evidence rules<br>
     Search providers may receive your question. Avoid private information. First run may take a minute.</div>""")
     gr.on(triggers=[button.click, question.submit], fn=check, inputs=question,
-          outputs=[steps, output], concurrency_limit=1, show_progress="minimal")
+          outputs=[steps, output], concurrency_limit=1, show_progress="hidden")
 
 if __name__ == "__main__":
     demo.queue(max_size=5).launch(css=Path(__file__).with_name("src").joinpath("verifier.css").read_text())

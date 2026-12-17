@@ -9,22 +9,51 @@ LABELS = {"HIGH": ("bad", "Contradicted"), "LOW": ("good", "Supported"),
 STEPS = ("Answer", "Claims", "Cross-check", "Evidence", "Verdict")
 
 
+def header():
+    """Decorative orbital mesh. The status timeline below uses only pipeline events."""
+    rings = "".join(f'<i style="--az:{15*i}deg"></i>' for i in range(12))
+    return f"""
+    <div class="vf mast">
+      <div class="brand"><span class="mark" aria-hidden="true"></span>Hybrid LLM Verifier</div>
+      <span class="tag">Research demo</span>
+    </div>
+    <section class="vf intro">
+      <div class="hero-copy">
+        <div class="eyebrow">AI fact-checking</div>
+        <h1>Check the <em>facts.</em></h1>
+        <p>Ask a question. See the AI answer, then check each claim against the sources.</p>
+      </div>
+      <div class="orb" aria-hidden="true">
+        <div class="halo"></div><div class="halo outer"></div>
+        <div class="planet"><div class="gridspin">{rings}</div>
+        <div class="sweep"></div></div>
+        <div class="orbit"><i></i></div><div class="orbit second"><i></i></div>
+        <div class="pin"><span></span></div>
+      </div>
+    </section>"""
+
+
 def progress(index=-1, message="Ready for a question", seconds=None):
     items = []
     for i, title in enumerate(STEPS):
         state = "done" if i < index else "now" if i == index else ""
         mark = "✓" if i < index else str(i + 1)
-        items.append(f'<div class="step {state}"><b>{mark}</b>{title}</div>')
+        current = ' aria-current="step"' if state == "now" else ""
+        items.append(f'<li class="step {state}"{current}><b>{mark}</b>{title}</li>')
     elapsed = "" if seconds is None else f"<span>{seconds:.1f} s</span>"
-    return (f'<div class="vf"><div class="track">{"".join(items)}</div>'
-            f'<div class="line" role="status"><span>{escape(message)}</span>{elapsed}</div></div>')
+    running = 0 <= index < len(STEPS)
+    state = "active" if running else "complete" if index == len(STEPS) else "idle"
+    indicator = f"Step {index+1} / {len(STEPS)}" if running else "Complete" if state == "complete" else "Ready" if seconds is None else "Interrupted"
+    return (f'<section class="vf pipeline {state}"><div class="line"><b>Verification process</b>'
+            f'<span class="phase">{indicator}</span></div><ol class="track">{"".join(items)}</ol>'
+            f'<div class="line status-text" role="status"><span>{escape(message)}</span>{elapsed}</div></section>')
 
 
 def draft(answer, claims):
     if not answer:
         return ""
     lines = "".join(f'<li>{escape(c["text"])}</li>' for c in claims)
-    return (f'<section class="vf paper"><div class="kicker">Draft · awaiting verification</div>'
+    return (f'<section class="vf paper draft"><div class="kicker">Draft · awaiting verification</div>'
             f'<div class="answer">{escape(answer)}</div>'
             + (f'<ol>{lines}</ol>' if len(claims) > 1 else "") + "</section>")
 
@@ -42,9 +71,15 @@ def citation(item, related=()):
     label = position(item) if len({position(e) for e in passages}) == 1 else "Mixed"
     body = "".join(f'<p><b>{position(e)}</b> · {escape(e["passage"])}</p>' for e in passages)
     action = "Read passage" if not related else f"Read {len(passages)} passages"
-    return (f'<div class="citation"><span>{label}</span> '
+    return (f'<div class="citation"><span class="relation {label.lower()}">{label}</span> '
             f'<a href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{escape(name)} ↗</a>'
             f'<details><summary>{action}</summary>{body}</details></div>')
+
+
+def meter(label, value, tone):
+    percent = max(0, min(100, round(value * 100)))
+    return (f'<div class="meter {tone}"><div class="line"><span>{label}</span><b>{percent}%</b></div>'
+            f'<div class="rail" aria-hidden="true"><i style="width:{percent}%"></i></div></div>')
 
 
 def claim_view(claim, number):
@@ -56,16 +91,17 @@ def claim_view(claim, number):
     links = "".join(citation(items[0], items[1:]) for items in grouped.values())
     score = claim["consistency"]["consistency_score"]
     similarity = "Unavailable" if score is None else f"{score:.2f}"
-    return (f'<section class="vf paper"><div class="line"><b>Claim {number}</b>'
+    bars = ""
+    if evidence:
+        bars = (meter("Support", max(e["entailment_prob"] for e in evidence), "pos")
+                + meter("Contradiction", max(e["contradiction_prob"] for e in evidence), "neg"))
+    return (f'<section class="vf paper claim-card" style="--delay:{min(number, 5)*65}ms"><div class="line"><b>Claim {number}</b>'
             f'<span class="pill {tone}">{label}</span></div>'
             f'<div class="claim">{escape(claim["claim_text"])}</div>'
             f'<p>{escape(claim["explanation"])}</p>'
-            f'{links}<details class="signals"><summary>Model signals</summary>'
+            f'{links}<details class="signals"><summary>Model signals</summary>{bars}'
             f'<p>Mean sample similarity · {similarity} (cosine similarity)</p>'
-            + (f'<p>Strongest support · {max(e["entailment_prob"] for e in evidence):.0%} &nbsp; '
-               f'Strongest contradiction · {max(e["contradiction_prob"] for e in evidence):.0%}</p>'
-               if evidence else "<p>No evidence scores available.</p>")
-            + '<p>These scores measure model agreement and passage relevance to the claim. They do not measure the probability that a claim is true.</p></details></section>')
+            + '<p>Each bar shows the strongest score across passages. Scores can come from different pages and do not estimate factual accuracy.</p></details></section>')
 
 
 def report(result):
@@ -76,7 +112,9 @@ def report(result):
     supported = sum(c["risk_label"] == "LOW" for c in claims)
     summary = f"{supported} of {len(claims)} supported" if claims else "No factual claims extracted"
     stats = [(summary, "Claims"), (len(sources), "Cited pages"), (metrics["llm_attempts"], "Generation calls")]
-    html = (f'<section class="vf paper"><div class="line"><b>Original answer</b>'
+    domains = {urlsplit(url).hostname for url in sources}
+    stats[1] = (f"{len(sources)} · {len(domains)} " + ("domain" if len(domains) == 1 else "domains"), "Cited pages")
+    html = (f'<section class="vf paper verdict {tone}-edge"><div class="line"><b>Original answer</b>'
             f'<span class="pill {tone}">{label}</span></div>'
             f'<div class="answer">{escape(result["original_answer"])}</div>')
     if result.get("corrected_answer"):
@@ -87,6 +125,8 @@ def report(result):
     elif tone == "bad":
         html += "<p>Correction unavailable. Review the conflicting passages below.</p>"
     html += '<div class="stats">' + "".join(f'<div>{key}<strong>{value}</strong></div>' for value, key in stats) + '</div></section>'
+    if claims:
+        html += '<div class="vf evidence-head">Claim analysis</div>'
     html += "".join(claim_view(c, i) for i, c in enumerate(claims, 1))
     html += '<details class="vf paper"><summary>Processing times and sample answers</summary>'
     for key, name in (("original_answer_ms", "Original answer"), ("consistency_ms", "Sample comparison"),
