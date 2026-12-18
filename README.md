@@ -1,5 +1,11 @@
 # Hybrid LLM Hallucination Detection and Mitigation
 
+**[Try the live verifier on Hugging Face](https://huggingface.co/spaces/prash-24/hybrid-llm-verifier)** · [View the deployed source](https://github.com/prashanthpolisetty/Hybrid-LLM-Hallucination-Detection/tree/e8f85bfed58c5df5cedd92bea04e09d61f571862)
+
+Ask a question and inspect the answer risk, claim-level evidence and citations. No API key is required. Avoid private questions because search providers may receive them.
+
+> The hosted demo uses evidence and consistency rules. The legacy hybrid metrics below are invalid because the training process used target labels to construct consistency features.
+
 An end-to-end research and production system that detects, explains, and mitigates factual hallucinations in Large Language Models (LLMs) using **Dual-Signal Verification**: fusing **internal model uncertainty (Self-Consistency)** with **external evidence grounding (Authoritative Web Retrieval + DeBERTa-v3 Natural Language Inference + XGBoost Classifier)**.
 
 ---
